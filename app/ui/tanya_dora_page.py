@@ -59,12 +59,357 @@ def _local_test_answer(question: str) -> str:
     normalized = re.sub(r"[^a-z0-9]+", " ", str(question or "").casefold()).strip()
     terms = set(normalized.split())
 
+    if any(
+        phrase in normalized
+        for phrase in (
+            "siapa pembuatmu",
+            "siapa pembuat kamu",
+            "siapa yang membuatmu",
+            "siapa yang membuat kamu",
+            "siapa penciptamu",
+            "siapa pembuat dora",
+        )
+    ):
+        return "Saya Tanya DORA, asisten data yang dibuat oleh Prof. Muis."
+    if "eda" in terms or any(term in normalized for term in ("exploratory data analysis", "analisis eksplorasi")):
+        return (
+            "EDA adalah eksplorasi awal untuk memahami bentuk dan kualitas data. Biasanya kita "
+            "memeriksa tipe kolom, distribusi, nilai kosong, duplikat, nilai ekstrem, dan hubungan "
+            "antarvariabel. EDA membantu membentuk pertanyaan lanjutan, tetapi pola awal belum "
+            "membuktikan sebab-akibat."
+        )
+    if any(term in normalized for term in ("mean", "rata rata", "median", "nilai tengah", "modus")):
+        return (
+            "Mean adalah rata-rata semua nilai, median adalah nilai tengah setelah data diurutkan, "
+            "dan modus adalah nilai yang paling sering muncul. Mean peka terhadap nilai ekstrem; "
+            "median sering lebih tahan terhadapnya. Pilih ringkasan sesuai bentuk data dan pertanyaan."
+        )
+    if any(term in normalized for term in ("korelasi", "correlation", "sebab akibat", "kausalitas")):
+        return (
+            "Korelasi menunjukkan dua variabel memiliki keterkaitan statistik, tetapi tidak "
+            "membuktikan sebab-akibat. Faktor ketiga atau kebetulan dapat menjelaskan hubungan; "
+            "klaim kausal memerlukan rancangan dan analisis yang mendukungnya."
+        )
+    if any(term in normalized for term in ("analitik deskriptif", "analitik diagnostik", "analitik prediktif", "analitik preskriptif")):
+        return (
+            "Analitik deskriptif merangkum apa yang terjadi; diagnostik mencari kemungkinan alasan; "
+            "prediktif memperkirakan hasil yang belum diketahui; preskriptif membandingkan tindakan "
+            "yang mungkin. Prediksi tidak otomatis menjelaskan sebab."
+        )
+    if any(term in normalized for term in ("tahapan data science", "alur data science", "workflow data science")):
+        return (
+            "Alur data science biasanya dimulai dari merumuskan masalah dan pertanyaan, memahami "
+            "sumber serta variabel, memuat dan memeriksa kualitas data, membersihkan dengan alasan "
+            "yang jelas, melakukan EDA, menganalisis, mengevaluasi hasil, lalu menyampaikan temuan "
+            "beserta batasannya. Tahapannya dapat berulang saat ditemukan hal baru."
+        )
+    if any(term in normalized for term in ("populasi", "sampel", "sampling bias", "bias sampel")):
+        return (
+            "Populasi adalah seluruh kelompok sasaran, sedangkan sampel adalah bagian yang diamati. "
+            "Jika pemilihan sampel tidak mewakili populasi, kesimpulan dapat bias. Ukuran sampel "
+            "yang besar saja tidak menjamin keterwakilan."
+        )
+    if any(term in normalized for term in ("grafik", "visualisasi", "histogram", "boxplot", "scatter plot", "bar chart")):
+        return (
+            "Pilih grafik berdasarkan pertanyaan: histogram untuk distribusi angka, boxplot untuk "
+            "sebaran dan nilai ekstrem, scatter plot untuk hubungan dua variabel numerik, bar chart "
+            "untuk membandingkan kategori, dan line chart untuk pola dari waktu ke waktu."
+        )
+    if any(term in normalized for term in ("etika data", "privasi data", "bias data", "data pribadi")):
+        return (
+            "Analisis data yang bertanggung jawab menjaga privasi dan izin penggunaan, mengumpulkan "
+            "data secukupnya, memeriksa bias serta dampaknya pada kelompok berbeda, dan menjelaskan "
+            "batasan hasil dengan jujur."
+        )
+    if any(term in normalized for term in ("data science dan data analytics", "data science vs data analytics", "beda data science", "perbedaan data science")):
+        return (
+            "Data science adalah bidang luas yang merumuskan masalah dan memakai data untuk "
+            "menghasilkan bukti atau keputusan. Data analytics biasanya lebih berfokus pada "
+            "pemeriksaan dan komunikasi temuan. Keduanya tumpang tindih dan dapat memakai "
+            "statistika, pemrograman, serta visualisasi."
+        )
+    if any(term in normalized for term in ("data engineering", "data engineer")):
+        return (
+            "Data engineering membangun dan merawat alur, penyimpanan, serta infrastruktur agar "
+            "data tersedia dan dapat dipercaya. Data science memakai data itu untuk menjawab "
+            "pertanyaan melalui eksplorasi, statistika, eksperimen, atau model. Dalam praktiknya "
+            "keduanya sering bekerja bersama."
+        )
+    if any(term in normalized for term in ("kualitas data", "data quality", "data bersih", "membersihkan data")):
+        return (
+            "Periksa kualitas data dari sisi akurasi, kelengkapan, konsistensi, keunikan, validitas, "
+            "dan ketepatan waktu. Pastikan satuan, tipe, rentang, kategori, serta definisi kolom "
+            "sesuai sumbernya. Catat setiap perubahan dan jangan menghapus nilai hanya karena tampak ekstrem."
+        )
+    if any(term in normalized for term in ("nominal", "ordinal", "skala interval", "skala rasio")):
+        return (
+            "Nominal adalah kategori tanpa urutan; ordinal punya urutan tetapi jaraknya belum tentu "
+            "sama; interval punya jarak bermakna tanpa nol absolut; rasio punya nol absolut. "
+            "Contohnya jenis produk, tingkat kepuasan, suhu Celsius, dan berat."
+        )
+    if any(term in normalized for term in ("data primer", "data sekunder", "sumber data")):
+        return (
+            "Data primer dikumpulkan langsung untuk pertanyaan yang sedang diteliti; data sekunder "
+            "sudah dikumpulkan sebelumnya, sering kali untuk tujuan lain. Untuk keduanya, periksa "
+            "metode pengumpulan, cakupan, periode, definisi variabel, izin, dan kemungkinan bias."
+        )
+    if any(term in normalized for term in ("data deskriptif", "statistik deskriptif", "statistik inferensial", "inferensial")):
+        return (
+            "Statistik deskriptif merangkum data yang diamati, misalnya mean atau distribusi. "
+            "Statistik inferensial memakai sampel untuk memperkirakan atau menguji klaim tentang "
+            "populasi, sehingga hasilnya membawa ketidakpastian dan bergantung pada asumsi serta rancangan sampel."
+        )
+    if any(term in normalized for term in ("p value", "nilai p", "p-value")):
+        return (
+            "P-value adalah peluang mendapatkan hasil setidaknya se-ekstrem yang diamati jika "
+            "hipotesis nol dan asumsi uji berlaku. P-value bukan peluang hipotesis nol benar dan "
+            "bukan ukuran besar atau pentingnya efek."
+        )
+    if any(term in normalized for term in ("interval kepercayaan", "confidence interval")):
+        return (
+            "Interval kepercayaan menunjukkan ketidakpastian estimasi. Dalam tafsir frequentist "
+            "95 persen, jika prosedur pengambilan sampel diulang berkali-kali, sekitar 95 persen "
+            "interval yang terbentuk akan mencakup parameter sebenarnya, dengan asumsi metode terpenuhi."
+        )
+    if any(term in normalized for term in ("hipotesis nol", "uji hipotesis", "hipotesis alternatif")):
+        return (
+            "Uji hipotesis membandingkan hipotesis nol dengan alternatif menggunakan data dan "
+            "asumsi tertentu. Tentukan pertanyaan, variabel, rancangan, dan metode sebelum melihat "
+            "hasil; laporkan ukuran efek serta ketidakpastian, bukan hanya keputusan signifikan/tidak."
+        )
+    if any(term in normalized for term in ("simpangan baku", "standar deviasi", "varians", "variance", "iqr", "kuartil")):
+        return (
+            "Varians dan simpangan baku merangkum sebaran nilai di sekitar mean dan peka terhadap "
+            "nilai ekstrem. IQR adalah rentang dari kuartil pertama hingga ketiga dan merangkum "
+            "50 persen data tengah; kuantil membantu melihat posisi relatif nilai."
+        )
+    if any(term in normalized for term in ("unit analisis", "satu baris", "observasi")):
+        return (
+            "Unit analisis menjelaskan apa yang diwakili satu observasi: misalnya satu orang, "
+            "transaksi, produk, atau hari. Pastikan unit, periode, dan definisi variabel konsisten "
+            "sebelum menghitung agar tidak mencampur tingkat data yang berbeda."
+        )
+    if any(term in normalized for term in ("data reproducible", "reproducibility", "reproducible", "analisis dapat diulang")):
+        return (
+            "Analisis yang dapat diulang mencatat sumber dan versi data, definisi variabel, langkah "
+            "pembersihan, metode, parameter, asumsi, dan kode yang relevan. Dokumentasi membantu "
+            "orang lain memahami bagaimana hasil diperoleh tanpa membuka data pribadi."
+        )
+    if any(term in normalized for term in ("supervised learning", "unsupervised learning", "supervised dan unsupervised")):
+        return (
+            "Supervised learning belajar dari contoh berlabel/bertarget, seperti klasifikasi dan "
+            "regresi. Unsupervised learning mencari struktur tanpa target, seperti clustering. "
+            "Pilih berdasarkan pertanyaan dan apakah label yang benar tersedia."
+        )
+    if any(term in normalized for term in ("semi supervised", "semi supervised learning", "self supervised", "reinforcement learning")):
+        return (
+            "Semi-supervised learning memakai sedikit data berlabel bersama banyak data tanpa label. "
+            "Self-supervised learning membentuk target pelatihan dari data itu sendiri. "
+            "Reinforcement learning belajar dari tindakan, reward, dan konsekuensinya."
+        )
+    if any(term in normalized for term in ("train validation test", "train test split", "data train", "data validation", "data test", "pembagian data")):
+        return (
+            "Data train dipakai untuk belajar parameter; validation atau cross-validation membantu "
+            "memilih konfigurasi; test akhir mengukur kinerja pada data yang belum dipakai untuk "
+            "keputusan. Jangan terus menyetel model berdasarkan hasil test."
+        )
+    if any(term in normalized for term in ("overfitting", "overfit", "underfitting", "underfit")):
+        return (
+            "Overfitting berarti model terlalu menyesuaikan diri pada data latih dan kurang baik "
+            "pada data baru; underfitting berarti model belum menangkap pola yang relevan. "
+            "Bandingkan train dengan validasi dan periksa kebocoran serta cara split."
+        )
+    if any(term in normalized for term in ("cross validation", "cross-validation", "validasi silang")):
+        return (
+            "Cross-validation membagi data latih menjadi beberapa fold; model dilatih dan dinilai "
+            "bergantian agar pemilihan konfigurasi tidak bergantung pada satu split saja. "
+            "Preprocessing harus dipelajari di dalam tiap fold."
+        )
+    if any(term in normalized for term in ("data leakage", "kebocoran data", "leakage")):
+        return (
+            "Data leakage terjadi saat model mendapat informasi yang tidak akan tersedia saat "
+            "prediksi nyata, misalnya target masuk sebagai fitur atau preprocessing dihitung dari "
+            "seluruh data sebelum split. Pisahkan data lebih dulu dan pelajari transformasi dari train saja."
+        )
+    if any(term in normalized for term in ("accuracy", "precision", "recall", "f1 score", "f1")):
+        return (
+            "Accuracy adalah proporsi prediksi benar; precision menunjukkan seberapa banyak "
+            "prediksi positif yang benar; recall menunjukkan berapa banyak kasus positif yang "
+            "ditemukan; F1 merangkum precision dan recall. Pilih metrik berdasarkan dampak "
+            "false positive dan false negative, terutama saat kelas tidak seimbang."
+        )
+    if any(term in normalized for term in ("mae", "rmse", "r2", "r squared", "metrik regresi")):
+        return (
+            "Untuk regresi, MAE merangkum besar kesalahan absolut dalam satuan target; RMSE "
+            "memberi penalti lebih besar pada kesalahan besar; R² membandingkan model dengan "
+            "baseline mean dan bukan persentase akurasi. Pilih sesuai biaya kesalahan."
+        )
+    if any(term in normalized for term in ("hyperparameter", "parameter model", "tuning model", "tuning hyperparameter")):
+        return (
+            "Parameter dipelajari model dari data, sedangkan hyperparameter ditentukan sebelum "
+            "atau selama pencarian konfigurasi, misalnya kedalaman pohon. Tuning harus memakai "
+            "data validasi atau cross-validation, bukan test akhir."
+        )
+    if any(term in normalized for term in ("scaling", "standardisasi fitur", "normalisasi fitur", "encoding kategori", "preprocessing machine learning")):
+        return (
+            "Preprocessing dapat mencakup imputasi nilai kosong, encoding kategori, dan scaling. "
+            "Kebutuhannya bergantung pada algoritma: model berbasis jarak/gradien sering sensitif "
+            "terhadap skala, sedangkan model berbasis pohon biasanya lebih toleran. Pelajari "
+            "transformasi dari data train saja."
+        )
+    if any(term in normalized for term in ("kelas tidak seimbang", "class imbalance", "imbalanced data")):
+        return (
+            "Pada kelas tidak seimbang, accuracy bisa menyesatkan. Periksa confusion matrix, "
+            "precision, recall, F1, PR-AUC, dan biaya tiap jenis kesalahan. Jika memakai "
+            "resampling, lakukan hanya pada bagian train di setiap fold."
+        )
+    if any(term in normalized for term in ("feature importance", "kepentingan fitur", "pentingnya fitur")):
+        return (
+            "Feature importance menunjukkan kontribusi prediktif menurut model atau metode "
+            "tertentu, bukan bukti sebab-akibat. Fitur yang berkorelasi dapat memengaruhi "
+            "pembagiannya; interpretasikan bersama validasi dan pengetahuan bidang."
+        )
+    if any(term in normalized for term in ("confusion matrix", "matriks kebingungan")):
+        return (
+            "Confusion matrix merangkum prediksi benar dan salah per kelas: true positive, false "
+            "positive, true negative, dan false negative. Dari tabel itu kita dapat membaca "
+            "kesalahan model dan menghitung precision, recall, specificity, atau metrik lain."
+        )
+    if any(term in normalized for term in ("roc auc", "roc-auc", "pr auc", "pr-auc", "area under curve")):
+        return (
+            "ROC-AUC dan PR-AUC menilai kemampuan model mengurutkan kasus pada berbagai threshold. "
+            "PR-AUC sering lebih informatif saat kelas positif jarang. Keduanya tidak otomatis "
+            "menentukan threshold operasional; pilih threshold sesuai biaya kesalahan."
+        )
+    if any(term in normalized for term in ("random forest", "gradient boosting", "boosting", "bagging", "decision tree")):
+        return (
+            "Decision tree membuat aturan bercabang yang relatif mudah diikuti. Random forest "
+            "menggabungkan banyak pohon yang dilatih dengan variasi data/fitur; boosting membangun "
+            "model bertahap untuk memperbaiki kesalahan sebelumnya. Bandingkan dengan validasi "
+            "yang sama karena tidak ada yang selalu unggul."
+        )
+    if any(term in normalized for term in ("support vector", "svm", "knn", "k nearest", "naive bayes", "neural network", "jaringan saraf", "deep learning")):
+        return (
+            "SVM mencari batas pemisah dan dapat sensitif pada skala serta pilihan kernel; KNN "
+            "membandingkan jarak dengan tetangga sehingga sensitif pada skala dan dimensi; Naive "
+            "Bayes memakai asumsi probabilistik sederhana; jaringan saraf fleksibel tetapi "
+            "sering memerlukan lebih banyak data dan komputasi. Pilih berdasarkan data dan validasi."
+        )
+    if any(term in normalized for term in ("feature engineering", "rekayasa fitur", "membuat fitur")):
+        return (
+            "Feature engineering membentuk fitur yang lebih berguna, misalnya mengambil bulan "
+            "dari tanggal atau menghitung agregasi per pengguna. Pastikan fitur tersedia saat "
+            "prediksi dan tidak menggunakan target atau informasi masa depan."
+        )
+    if any(term in normalized for term in ("regularisasi", "regularization", "l1", "l2", "early stopping")):
+        return (
+            "Regularisasi membatasi kompleksitas model tertentu untuk membantu mengurangi "
+            "overfitting. L1 dapat mendorong sebagian koefisien menjadi nol; L2 mengecilkan "
+            "koefisien; early stopping menghentikan pelatihan saat validasi tidak lagi membaik. "
+            "Pilih pengaturannya dengan validasi."
+        )
+    if any(term in normalized for term in ("k means", "kmeans", "dbscan", "hierarchical clustering")):
+        return (
+            "K-means meminta jumlah cluster dan cocok untuk kelompok yang relatif kompak menurut "
+            "jarak yang digunakan. DBSCAN mencari area padat dan dapat menandai noise, tetapi "
+            "sensitif pada parameter kepadatan. Hierarchical clustering membentuk struktur "
+            "kelompok bertingkat. Tinjau skala dan makna cluster."
+        )
+    if any(term in normalized for term in ("pca", "principal component analysis", "analisis komponen utama")):
+        return (
+            "PCA merangkum variasi data ke sejumlah komponen baru. Metode ini dapat membantu "
+            "eksplorasi atau reduksi dimensi, tetapi komponen bisa lebih sulit ditafsirkan dan "
+            "skala fitur dapat memengaruhi hasil."
+        )
+    if any(term in normalized for term in ("kalibrasi model", "model calibration", "probabilitas prediksi")):
+        return (
+            "Model terkalibrasi ketika prediksi probabilitasnya sejalan dengan frekuensi kejadian "
+            "pada data sebanding. Kemampuan ranking yang baik tidak otomatis berarti probabilitas "
+            "sudah terkalibrasi; periksa pada data validasi yang mewakili penggunaan."
+        )
+    if any(term in normalized for term in ("data drift", "concept drift", "perubahan distribusi model")):
+        return (
+            "Data drift adalah perubahan distribusi input dari data saat model dibuat; concept "
+            "drift adalah perubahan hubungan input dengan target. Pantau bersama kualitas "
+            "prediksi dan dampak operasional—perubahan distribusi saja belum memastikan model gagal."
+        )
+    if any(term in normalized for term in ("batch prediction", "online prediction", "prediksi batch", "prediksi online")):
+        return (
+            "Batch prediction menghasilkan banyak prediksi secara berkala. Online prediction "
+            "memberi hasil per permintaan dengan latensi rendah. Pilih sesuai volume, kebutuhan "
+            "waktu, biaya, dan infrastruktur; keduanya tetap perlu pemantauan."
+        )
+    if any(term in normalized for term in ("model terbaik", "algoritma terbaik", "model mana yang bagus")):
+        return (
+            "Tidak ada satu model terbaik untuk semua data. Bandingkan baseline dan kandidat "
+            "dengan split serta metrik yang sesuai tujuan, lalu pertimbangkan interpretabilitas, "
+            "biaya, asumsi, dan dampak kesalahannya."
+        )
+    if any(term in normalized for term in ("fitur dora", "fitur apa", "bisa apa", "apa yang bisa kamu", "bantuan", "help")):
+        return (
+            "DORA dapat membantu memuat dan memeriksa dataset, membuat profil dan statistik, "
+            "meninjau missing values, duplikat, dan outlier, melakukan EDA dan visualisasi, "
+            "menjalankan uji statistik, menyiapkan machine learning, serta mendukung pencarian "
+            "literatur dan pembuatan laporan."
+        )
+    if any(term in normalized for term in ("format", "jenis file", "tipe file", "bisa diunggah")):
+        return (
+            "Format dataset yang didukung adalah CSV, TSV, Excel (XLS/XLSX), JSON, JSONL, dan "
+            "Parquet, dengan batas unggah yang ditampilkan aplikasi hingga 200 MB. Kolomnya "
+            "dapat berisi angka, kategori, tanggal/waktu, atau teks."
+        )
+    if any(term in normalized for term in ("tipe data", "jenis data", "data numerik", "data kategorikal")):
+        return (
+            "Tipe data umum dalam dataset meliputi numerik (angka), kategorikal (label atau "
+            "kelompok), tanggal/waktu, dan teks. Baris biasanya mewakili observasi, sedangkan "
+            "kolom mewakili variabel."
+        )
+    if any(term in normalized for term in ("target", "fitur machine learning", "fitur dan target")):
+        return (
+            "Fitur adalah kolom masukan yang dipakai model untuk belajar. Target adalah kolom "
+            "yang ingin diprediksi. Jangan ikutkan target sebagai fitur karena dapat menyebabkan "
+            "kebocoran data."
+        )
+    if any(term in normalized for term in ("klasifikasi", "classification")):
+        return (
+            "Klasifikasi memprediksi kategori atau label, misalnya kelas risiko rendah/tinggi. "
+            "Klasifikasi memerlukan kolom target yang berisi label yang ingin diprediksi."
+        )
+    if any(term in normalized for term in ("regresi", "regression")):
+        return (
+            "Regresi memprediksi nilai numerik, misalnya harga atau permintaan. Tentukan kolom "
+            "angka yang ingin diprediksi sebagai target dan pilih fitur masukan yang relevan."
+        )
+    if any(term in normalized for term in ("clustering", "klasterisasi")):
+        return (
+            "Clustering mengelompokkan baris yang memiliki pola mirip tanpa kolom target, "
+            "misalnya mengelompokkan pelanggan berdasarkan karakteristiknya."
+        )
+    if any(term in normalized for term in ("forecasting", "peramalan", "time series", "deret waktu")):
+        return (
+            "Forecasting memperkirakan nilai pada waktu mendatang berdasarkan data berurutan. "
+            "DORA memerlukan kolom target numerik dan kolom tanggal/waktu; pemisahan datanya "
+            "mengikuti urutan waktu."
+        )
+    if any(term in normalized for term in ("outlier", "nilai ekstrem")):
+        return (
+            "Outlier adalah nilai yang jauh berbeda dari pola sebagian besar data. DORA dapat "
+            "menandainya untuk ditinjau; nilai tersebut tidak otomatis dihapus. Periksa konteks "
+            "sebelum memutuskan tindakan."
+        )
+    if any(term in normalized for term in ("missing value", "nilai kosong", "data kosong", "duplikat")):
+        return (
+            "DORA dapat memeriksa nilai yang hilang dan baris duplikat. Sebelum membersihkan "
+            "data, tinjau hasilnya; nilai 0 tidak otomatis dianggap sebagai nilai yang hilang."
+        )
+
     if any(term in normalized for term in ("data science", "data sains", "sains data", "ilmu data")):
         return (
-            "Data sains adalah disiplin ilmu yang mengintegrasikan statistika, pemrograman, "
-            "dan pemahaman domain untuk mengekstrak wawasan bermakna dari data. "
-            "Sebagai asisten data Anda, saya dapat membantu eksplorasi dataset, "
-            "analisis statistik, pemodelan, hingga interpretasi hasil riset."
+            "Data science menggabungkan statistika, pemrograman, dan pemahaman bidang untuk "
+            "menjawab pertanyaan menggunakan data. Alur umumnya mencakup merumuskan masalah, "
+            "memahami dan memeriksa data, membersihkan, melakukan EDA, menganalisis, mengevaluasi, "
+            "lalu menyampaikan temuan beserta batasannya. Contohnya, sebelum membandingkan penjualan, "
+            "periksa periode, nilai kosong, satuan, dan apakah data mewakili semua cabang."
         )
     if any(term in normalized for term in ("tanya dora", "apa itu dora", "dora")):
         return (
@@ -87,12 +432,12 @@ def _local_test_answer(question: str) -> str:
             "pemeriksaan kualitas data, statistik deskriptif, visualisasi, hingga "
             "penarikan kesimpulan yang didukung bukti."
         )
-    if any(term in normalized for term in ("machine learning", "pembelajaran mesin")):
+    if "ml" in terms or any(term in normalized for term in ("machine learning", "pembelajaran mesin")):
         return (
-            "Machine learning adalah metode komputasi yang memungkinkan sistem mempelajari "
-            "pola dari data secara otomatis. Teknik ini mencakup klasifikasi, regresi, "
-            "klasterisasi, dan deteksi anomali — semua dapat diterapkan pada dataset "
-            "yang Anda miliki."
+            "Machine learning (ML) adalah metode untuk mempelajari pola dari contoh data agar "
+            "dapat memprediksi nilai/kategori atau menemukan struktur. Contoh tugasnya mencakup "
+            "klasifikasi, regresi, clustering, deteksi anomali, dan forecasting. Pilih task, "
+            "target, dan metrik berdasarkan pertanyaan yang ingin dijawab."
         )
     if "kecerdasan buatan" in normalized or "artificial intelligence" in normalized or "ai" in terms:
         return (
@@ -111,13 +456,6 @@ def _local_test_answer(question: str) -> str:
             "Halo! Saya DORA, asisten data Anda. Saya siap membantu analisis dataset, "
             "menjawab pertanyaan seputar data sains, machine learning, dan riset akademik. "
             "Silakan ajukan pertanyaan Anda."
-        )
-    if any(term in normalized for term in ("bisa apa", "apa yang bisa kamu", "bantuan", "help")):
-        return (
-            "Sebagai asisten data Anda, saya dapat membantu: analisis dan profiling dataset, "
-            "penjelasan konsep data sains dan machine learning, rekomendasi metode analisis, "
-            "interpretasi hasil statistik, serta dukungan riset akademik. "
-            "Silakan ajukan pertanyaan spesifik Anda."
         )
     return (
         "Pertanyaan Anda telah diterima. Untuk pertanyaan mendalam, saya memerlukan "
@@ -593,11 +931,18 @@ class TanyaDoraPage(QWidget):
         input_row.setSpacing(ui_px(10))
         self.message_input = QPlainTextEdit()
         self.message_input.setObjectName("tanyaDoraInput")
+        self.message_input.setToolTip(
+            "Enter untuk mengirim pesan. Shift+Enter untuk membuat baris baru."
+        )
+        self.message_input.setAccessibleDescription(
+            "Tekan Enter untuk mengirim pesan atau Shift+Enter untuk membuat baris baru."
+        )
         self.message_input.setPlaceholderText(
             "Tanpa Ollama, coba: halo, apa itu DORA, atau apa itu data sains…"
         )
         self.message_input.setFixedHeight(ui_px(88))
         self.message_input.installEventFilter(self)
+        self.message_input.viewport().installEventFilter(self)
         self.message_input.setTabChangesFocus(True)
         input_row.addWidget(self.message_input, 1)
         send_buttons = QVBoxLayout()
@@ -648,7 +993,7 @@ class TanyaDoraPage(QWidget):
             chat_layout.insertWidget(1, self.compact_messages_scroll, 1)
 
             self.message_input.setFixedHeight(ui_px(48))
-            self.message_input.setPlaceholderText("Tulis pesan...")
+            self.message_input.setPlaceholderText("Tulis pesan... (Enter untuk kirim)")
             self.send_button.setText("→")
             self.send_button.setAccessibleName("Kirim pesan")
             self.send_button.setToolTip("Kirim pesan")
@@ -747,7 +1092,10 @@ class TanyaDoraPage(QWidget):
     def eventFilter(self, watched, event) -> bool:
         if self.compact_mode and watched is self.parentWidget() and event.type() == QEvent.Type.Resize:
             QTimer.singleShot(0, self._position_compact_overlay)
-        if watched is self.message_input and event.type() == QEvent.Type.KeyPress:
+        if (
+            watched in (self.message_input, self.message_input.viewport())
+            and event.type() == QEvent.Type.KeyPress
+        ):
             if event.key() in (Qt.Key_Return, Qt.Key_Enter):
                 if event.modifiers() & Qt.ShiftModifier:
                     # Shift+Enter: insert newline

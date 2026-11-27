@@ -960,14 +960,20 @@ class DoraKnowledgeBase:
     def _make_chunks(self, segments: list[_TextSegment]) -> list[tuple[str, str | None]]:
         chunks: list[tuple[str, str | None]] = []
         for segment in segments:
-            text = re.sub(r"\s+", " ", str(segment.text or "")).strip()
+            # Keep paragraph boundaries available as preferred split points.
+            text = re.sub(r"[ \t]+", " ", str(segment.text or "")).strip()
             if not text:
                 continue
             start = 0
             while start < len(text):
                 end = min(start + self.chunk_size_chars, len(text))
                 if end < len(text):
-                    break_at = text.rfind(" ", start + self.chunk_size_chars // 2, end)
+                    search_start = start + self.chunk_size_chars // 2
+                    break_at = text.rfind("\n\n", search_start, end)
+                    if break_at < 0:
+                        break_at = text.rfind("\n", search_start, end)
+                    if break_at < 0:
+                        break_at = text.rfind(" ", search_start, end)
                     if break_at > start:
                         end = break_at
                 piece = text[start:end].strip()

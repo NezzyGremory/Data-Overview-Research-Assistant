@@ -2680,6 +2680,23 @@ plt.tight_layout()
     def _start_package_install(self, packages: list[str]):
         process = QProcess(self)
         self._package_process = process
+        workspace = self._project_workspace
+        try:
+            if workspace is None:
+                raise RuntimeError("Workspace proyek belum disiapkan.")
+            # A project workspace is normally created when the notebook kernel
+            # starts. Library installation can happen before the first run, so
+            # create it before using it as QProcess' working directory.
+            workspace.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            self._append_library_log(f"Workspace proyek gagal disiapkan: {error}\n")
+            self._package_finished(-1, QProcess.CrashExit)
+            return
+        except RuntimeError as error:
+            self._append_library_log(f"Workspace proyek gagal disiapkan: {error}\n")
+            self._package_finished(-1, QProcess.CrashExit)
+            return
+
         process.setProgram(str(self._execution_interpreter()))
         pip_arguments = [
             "install",
@@ -2700,7 +2717,7 @@ plt.tight_layout()
             ])
         else:
             process.setArguments(["-m", "pip", *pip_arguments, *packages])
-        process.setWorkingDirectory(str(self._project_workspace))
+        process.setWorkingDirectory(str(workspace))
         environment = QProcessEnvironment.systemEnvironment()
         environment.insert("PYTHONUTF8", "1")
         environment.insert("PIP_NO_INPUT", "1")
@@ -2723,7 +2740,12 @@ plt.tight_layout()
     def _package_error(self, error):
         if self._package_process is None or error != QProcess.FailedToStart:
             return
-        self._append_library_log("pip gagal dijalankan di lingkungan proyek.\n")
+        process = self._package_process
+        detail = process.errorString().strip()
+        suffix = f" Detail: {detail}" if detail else ""
+        self._append_library_log(
+            f"pip gagal dijalankan di lingkungan proyek.{suffix}\n"
+        )
         self._package_finished(-1, QProcess.CrashExit)
 
     @Slot(int, QProcess.ExitStatus)

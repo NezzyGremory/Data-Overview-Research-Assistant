@@ -34,6 +34,7 @@ class TDEBCase:
     expected_citations: tuple[str, ...] = ()
     expected_tools: tuple[str, ...] = ()
     source_group: str = ""
+    expected_document_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,7 @@ class BenchmarkOutput:
     answer: str
     citations: tuple[str, ...] = ()
     tool_calls: tuple[str, ...] = ()
+    retrieved_document_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +104,9 @@ class BenchmarkCaseResult:
     citation_recall: float | None
     tool_coverage: float | None
     error: str | None
+    retrieved_document_ids: tuple[str, ...] = ()
+    reciprocal_rank: float | None = None
+    recall_at_5: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +184,7 @@ class TDEBBenchmarkBuilder:
                 ("required_terms", case.required_terms),
                 ("expected_citations", case.expected_citations),
                 ("expected_tools", case.expected_tools),
+                ("expected_document_ids", case.expected_document_ids),
             ):
                 if any(not str(value).strip() for value in values):
                     issues.append(BenchmarkIssue(case.case_id or str(index), field_name, "Values cannot be empty."))
@@ -419,6 +425,27 @@ class TDEBBenchmarkStore:
             for row in rows
         }
 
+    def review_summary(self, run_id: str) -> dict[str, Any]:
+        reviews = self.get_reviews(run_id)
+        criteria: dict[str, list[int]] = {}
+        hallucination_count = 0
+        for review in reviews.values():
+            for criterion, score in review["scores"].items():
+                criteria.setdefault(criterion, []).append(int(score))
+            hallucination_count += int(bool(review["hallucination_observed"]))
+        return {
+            "review_count": len(reviews),
+            "mean_scores": {
+                criterion: statistics.fmean(scores)
+                for criterion, scores in sorted(criteria.items())
+                if scores
+            },
+            "hallucination_count": hallucination_count,
+            "hallucination_rate": (
+                hallucination_count / len(reviews) if reviews else None
+            ),
+        }
+
     def compare_runs(self, run_ids: Sequence[str]) -> tuple[BenchmarkRun, ...]:
         if len(run_ids) < 2:
             raise ValueError("Choose at least two benchmark runs to compare.")
@@ -474,6 +501,7 @@ class TDEBBenchmarkRunner:
             answer = ""
             citations: tuple[str, ...] = ()
             tools: tuple[str, ...] = ()
+            retrieved_document_ids: tuple[str, ...] = ()
             error_detail = None
             try:
                 output = target.generate(case)
@@ -485,6 +513,23 @@ class TDEBBenchmarkRunner:
                         str(value) for value in getattr(output, "citations", ())
                     )
                     tools = tuple(str(value) for value in getattr(output, "tool_calls", ()))
+                    retrieved_document_ids = tuple(
+                        str(value)
+                        for value in getattr(output, "retrieved_document_ids", ())
+                        if str(value).strip()
+                    )
+                    if not retrieved_document_ids and hasattr(output, "sources"):
+                        retrieved_document_ids = tuple(
+                            str(document_id)
+                            for item in output.sources
+                            if (
+                                document_id := getattr(
+                                    getattr(item, "result", item),
+                                    "document_id",
+                                    None,
+                                )
+                            )
+                        )
                     if not citations and hasattr(output, "sources"):
                         citations = tuple(
                             str(getattr(item, "source_id", "")) for item in output.sources
@@ -498,7 +543,17 @@ class TDEBBenchmarkRunner:
             except Exception as error:
                 error_detail = f"{type(error).__name__}: {error}"
             latency = max(0.0, time.perf_counter() - start)
-            results.append(_score_case(case, answer, citations, tools, latency, error_detail))
+            results.append(
+                _score_case(
+                    case,
+                    answer,
+                    citations,
+                    tools,
+                    latency,
+                    error_detail,
+                    retrieved_document_ids,
+                )
+            )
         after = self.hardware_probe()
         summary = _summarize(results, status)
         run = BenchmarkRun(
@@ -532,6 +587,7 @@ def _case_from_value(value: TDEBCase | Mapping[str, Any]) -> TDEBCase:
         expected_citations=_string_tuple(value.get("expected_citations", ())),
         expected_tools=_string_tuple(value.get("expected_tools", ())),
         source_group=str(value.get("source_group") or ""),
+        expected_document_ids=_string_tuple(value.get("expected_document_ids", ())),
     )
 
 
@@ -542,6 +598,7 @@ def _score_case(
     tools: tuple[str, ...],
     latency: float,
     error: str | None,
+    retrieved_document_ids: tuple[str, ...] = (),
 ) -> BenchmarkCaseResult:
     normalized_answer = _normalize(answer)
     exact = _normalize(case.expected_answer) == normalized_answer if case.expected_answer else None
@@ -557,6 +614,20 @@ def _score_case(
         sum(expected in tools for expected in case.expected_tools) / len(case.expected_tools)
         if case.expected_tools else None
     )
+    expected_document_ids = set(case.expected_document_ids)
+    ranked_document_ids = tuple(dict.fromkeys(retrieved_document_ids))
+    relevant_ranks = [
+        index
+        for index, document_id in enumerate(ranked_document_ids, start=1)
+        if document_id in expected_document_ids
+    ]
+    reciprocal_rank = (
+        (1.0 / min(relevant_ranks)) if relevant_ranks else 0.0
+    ) if expected_document_ids else None
+    recall_at_5 = (
+        len(expected_document_ids.intersection(ranked_document_ids[:5]))
+        / len(expected_document_ids)
+    ) if expected_document_ids else None
     return BenchmarkCaseResult(
         case_id=case.case_id,
         answer=answer,
@@ -568,6 +639,9 @@ def _score_case(
         citation_recall=citation_recall,
         tool_coverage=tool_coverage,
         error=error,
+        retrieved_document_ids=retrieved_document_ids,
+        reciprocal_rank=reciprocal_rank,
+        recall_at_5=recall_at_5,
     )
 
 
@@ -586,6 +660,8 @@ def _summarize(results: Sequence[BenchmarkCaseResult], status: str) -> dict[str,
         "required_term_recall": _mean_optional([item.required_term_recall for item in successful]),
         "citation_recall": _mean_optional([item.citation_recall for item in successful]),
         "tool_coverage": _mean_optional([item.tool_coverage for item in successful]),
+        "mean_reciprocal_rank": _mean_optional([item.reciprocal_rank for item in successful]),
+        "recall_at_5": _mean_optional([item.recall_at_5 for item in successful]),
         "quality_note": "Automatic exact/term/citation checks are proxies; they do not measure factual accuracy.",
         "human_rated_quality": None,
     }

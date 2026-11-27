@@ -540,7 +540,11 @@ class DatasetVersionManager:
                 f"untuk project {project_id}."
             )
 
-        file_path = Path(ver.file_path)
+        file_path = self._resolve_version_file_path(
+            project_id,
+            version,
+            ver.file_path,
+        )
 
         if not file_path.exists():
             raise FileNotFoundError(
@@ -549,6 +553,27 @@ class DatasetVersionManager:
             )
 
         return self._read_dataframe(file_path)
+
+    def _resolve_version_file_path(
+        self,
+        project_id: int,
+        version: int,
+        stored_path: str | Path,
+    ) -> Path:
+        """Resolve legacy absolute paths against this installation's data folder."""
+        file_path = Path(stored_path)
+        if file_path.is_file():
+            return file_path
+
+        versions_dir = self._versions_dir(project_id)
+        candidates = (
+            versions_dir / f"v{version}.parquet",
+            versions_dir / f"v{version}.csv",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return file_path
 
 
     def load_current_dataframe(
@@ -791,7 +816,13 @@ class DatasetVersionManager:
             project_id=row["project_id"],
             version=row["version"],
             label=row["label"],
-            file_path=row["file_path"],
+            file_path=str(
+                self._resolve_version_file_path(
+                    row["project_id"],
+                    row["version"],
+                    row["file_path"],
+                )
+            ),
             row_count=row["row_count"],
             column_count=row["column_count"],
             columns=self._from_json(
