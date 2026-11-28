@@ -54,6 +54,8 @@ class AccessibilitySpeechController(QObject):
         self._speech = None
         self._voices = []
         self._voice_keys = ()
+        self._applied_voice_key = None
+        self._applied_rate = None
         self._pending_widget = None
         self._pending_text = ""
         self._pending_key = None
@@ -82,6 +84,8 @@ class AccessibilitySpeechController(QObject):
 
     @property
     def voice_options(self) -> list[tuple[str, str]]:
+        if not self._voices:
+            return []
         options = [("auto", "Otomatis — Bahasa Indonesia jika tersedia")]
         options.extend(
             (
@@ -126,7 +130,9 @@ class AccessibilitySpeechController(QObject):
         self._settings.setValue(TTS_RATE_LEVEL_KEY, level)
         self._settings.sync()
         if self._speech is not None:
-            self._speech.setRate(self._rate_for_level(level))
+            rate = self._rate_for_level(level)
+            self._speech.setRate(rate)
+            self._applied_rate = rate
 
     def preview_voice(self) -> None:
         self._ensure_engine()
@@ -239,6 +245,11 @@ class AccessibilitySpeechController(QObject):
             return
         if self._speech.state() == QTextToSpeech.State.Error:
             self._voices = []
+            self._applied_voice_key = None
+            self._applied_rate = None
+            if self._voice_keys:
+                self._voice_keys = ()
+                self.voices_changed.emit()
             self._set_status("Mesin TTS tidak siap. Periksa suara text-to-speech di sistem.")
             return
 
@@ -253,6 +264,8 @@ class AccessibilitySpeechController(QObject):
             self._voice_keys = voice_keys
             self.voices_changed.emit()
         if not self._voices:
+            self._applied_voice_key = None
+            self._applied_rate = None
             self._set_status(
                 "Mesin TTS ditemukan, tetapi suara sistem belum tersedia. "
                 "Tambahkan suara text-to-speech di pengaturan sistem."
@@ -277,8 +290,14 @@ class AccessibilitySpeechController(QObject):
                 ),
                 self._voices[0],
             )
-        self._speech.setVoice(voice)
-        self._speech.setRate(self._rate_for_level(self.rate_level))
+        voice_key = self._voice_key(voice)
+        if voice_key != self._applied_voice_key:
+            self._speech.setVoice(voice)
+            self._applied_voice_key = voice_key
+        rate = self._rate_for_level(self.rate_level)
+        if rate != self._applied_rate:
+            self._speech.setRate(rate)
+            self._applied_rate = rate
         voice_description = f"Suara pembacaan: {voice.name()} ({voice.locale().name()})."
         self._set_status(voice_description)
 
