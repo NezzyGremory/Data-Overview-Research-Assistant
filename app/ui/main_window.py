@@ -99,6 +99,10 @@ from app.ml.method_recommender import MethodRecommender
 from app.ui.dataset_search_page import DatasetSearchPage
 from app.ui.dataset_preview_page import DatasetPreviewPage
 from app.ui.upload_loaded_page import LoadedUploadPage
+from app.ui.accessibility import (
+    AccessibilitySettingsPage,
+    AccessibilitySpeechController,
+)
 from app.ui.missing_values_dialogs import (
     DropMissingOptionsDialog,
     DropMissingPreviewDialog,
@@ -14696,6 +14700,9 @@ class MainWindow(QMainWindow):
         self.scale_manager = ScaleManager()
         application.setProperty("uiScale", self.scale_manager.get_scale())
         application.installEventFilter(self)
+        self.accessibility_speech = AccessibilitySpeechController(
+            self, self.scale_manager.settings
+        )
         self._base_application_font = QFont(application.font())
         if self._base_application_font.pointSizeF() <= 0:
             self._base_application_font.setPointSizeF(10.0)
@@ -15756,6 +15763,9 @@ class MainWindow(QMainWindow):
         self.about_page = AboutPage()
         self.copyright_page = CopyrightPage(self)
         self.help_page = HelpPage(self)
+        self.settings_page = AccessibilitySettingsPage(
+            self.accessibility_speech,
+        )
 
         self.pages = {
             "dashboard": self.dashboard,
@@ -15778,6 +15788,7 @@ class MainWindow(QMainWindow):
             "about": self.about_page,
             "copyright": self.copyright_page,
             "help": self.help_page,
+            "settings": self.settings_page,
         }
         if NODE_EDITOR_UI_ENABLED:
             self.pages["node_editor"] = self._node_editor_placeholder
@@ -15825,6 +15836,7 @@ class MainWindow(QMainWindow):
             "about": "Tentang DORA",
             "copyright": "Credits",
             "help": "Bantuan",
+            "settings": "Pengaturan",
         }
         if NODE_EDITOR_UI_ENABLED:
             self._page_titles["node_editor"] = "Node Editor"
@@ -15957,7 +15969,7 @@ class MainWindow(QMainWindow):
 
         footer = QWidget()
         footer.setObjectName("overviewSidebarFooter")
-        footer.setFixedHeight(136)
+        footer.setFixedHeight(184)
         footer_layout = QVBoxLayout(footer)
         footer_layout.setContentsMargins(41, 0, 0, 0)
         footer_layout.setSpacing(6)
@@ -15965,6 +15977,7 @@ class MainWindow(QMainWindow):
 
         self.sidebar_footer_buttons = {}
         for key, label, icon_name, width, callback in (
+            ("settings", "Pengaturan", "", 126, self.open_settings_page),
             ("about", "Tentang", "overview-about.svg", 116, self.open_about),
             ("copyright", "Credits", "copyright.svg", 116, self.open_copyright),
             ("help", "Bantuan", "help.svg", 104, self.open_help),
@@ -15975,7 +15988,16 @@ class MainWindow(QMainWindow):
             button.setProperty("labelText", label)
             button.setProperty("preferredWidth", width)
             button.setToolTip(label)
-            button.setIcon(QIcon(str(_resource_path(Path("assets") / "icons" / icon_name))))
+            button.setAccessibleName(label)
+            button.setAccessibleDescription(f"Buka halaman {label}")
+            if icon_name:
+                button.setIcon(
+                    QIcon(str(_resource_path(Path("assets") / "icons" / icon_name)))
+                )
+            else:
+                button.setIcon(
+                    self.style().standardIcon(QStyle.SP_FileDialogDetailedView)
+                )
             button.setIconSize(QSize(24, 24))
             button.setFixedSize(width, 40)
             button.setCursor(Qt.PointingHandCursor)
@@ -16561,8 +16583,8 @@ class MainWindow(QMainWindow):
             button.style().polish(button)
         self.sidebar_footer_layout.setSpacing(analysis_px(4 if compact else 6))
         self.sidebar_footer.setFixedHeight(
-            self.scale_manager.px(164) if page4_shell_mode
-            else analysis_px(132 if compact else 136)
+            self.scale_manager.px(184) if page4_shell_mode
+            else analysis_px(180 if compact else 184)
         )
         for key, button in self.sidebar_footer_buttons.items():
             if key == "help":
@@ -17292,6 +17314,9 @@ class MainWindow(QMainWindow):
 
     def open_help(self):
         self._show_page("help")
+
+    def open_settings_page(self):
+        self._show_page("settings")
 
     def _current_filename(self):
         if self.current_project_id is not None:

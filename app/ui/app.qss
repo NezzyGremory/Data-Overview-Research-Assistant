@@ -1669,6 +1669,94 @@ QFrame#contentCard[researchGapExplanation="true"] {
 #aboutCardTitle { color: #20324A; font-size: @px(14); font-weight: 650; }
 #aboutBody { color: #63748A; font-size: @px(12); line-height: 1.5; }
 
+/* Accessibility settings */
+#settingsPageTitle { color: #172033; font-size: @px(25); font-weight: 750; }
+#settingsPageSubtitle { color: #52657B; font-size: @px(13); }
+#accessibilitySettingsCard {
+    background: #FFFFFF;
+    border: @px(1) solid #DCE8F7;
+    border-radius: @px(13);
+}
+#accessibilitySectionTitle { color: #172033; font-size: @px(16); font-weight: 700; }
+#accessibilitySectionDescription,
+#accessibilityVoiceStatus { color: #52657B; font-size: @px(13); }
+#accessibilityPreferenceLabel { color: #26364A; font-size: @px(13); font-weight: 650; }
+#accessibilityPreferenceHelp { color: #718198; font-size: @px(11); }
+#accessibilityRateValue {
+    background: #F1F6FC;
+    border-radius: @px(6);
+    color: #39516E;
+    font-size: @px(11);
+    font-weight: 650;
+    padding: @px(4) @px(9);
+}
+QComboBox#accessibilityVoiceSelector {
+    min-height: @px(36);
+    background: #FFFFFF;
+    border: @px(1) solid #C9D6E6;
+    border-radius: @px(7);
+    color: #26364A;
+    padding: 0 @px(10);
+}
+QComboBox#accessibilityVoiceSelector:focus {
+    border: @px(2) solid #2B6FD8;
+}
+QPushButton#accessibilityPreviewButton {
+    min-height: @px(36);
+    background: #F1F6FF;
+    border: @px(1) solid #CFE0F5;
+    border-radius: @px(7);
+    color: #225BAA;
+    font-size: @px(12);
+    font-weight: 650;
+    padding: 0 @px(12);
+}
+QPushButton#accessibilityPreviewButton:hover { background: #E6F0FF; }
+QPushButton#accessibilityPreviewButton:focus { border: @px(2) solid #2B6FD8; }
+QSlider#accessibilityRateSlider { min-height: @px(24); }
+QSlider#accessibilityRateSlider::groove:horizontal {
+    height: @px(6);
+    background: #DFE8F3;
+    border-radius: @px(3);
+}
+QSlider#accessibilityRateSlider::sub-page:horizontal {
+    background: #3779D6;
+    border-radius: @px(3);
+}
+QSlider#accessibilityRateSlider::handle:horizontal {
+    width: @px(18);
+    margin: -@px(7) 0;
+    background: #FFFFFF;
+    border: @px(2) solid #2B6FD8;
+    border-radius: @px(9);
+}
+QSlider#accessibilityRateSlider:focus::handle:horizontal { border-color: #123F91; }
+#accessibilityTtsToggle {
+    color: #172033;
+    font-size: @px(13);
+    font-weight: 600;
+    padding: @px(8) @px(4);
+    spacing: @px(10);
+}
+#accessibilityTtsToggle:focus {
+    background: #F2F7FF;
+    border: @px(2) solid #2B6FD8;
+    border-radius: @px(6);
+}
+#accessibilityToggleState {
+    background: #E8F2FF;
+    border: @px(1) solid #CFE3FF;
+    border-radius: @px(6);
+    color: #0861EF;
+    font-size: @px(12);
+    font-weight: 700;
+    padding: @px(5) @px(12);
+}
+QPushButton#overviewSidebarLink[kind="settings"][active="true"] {
+    background: #E8F2FF;
+    color: #0861EF;
+}
+
 /* Dataset readiness summary */
 #readinessCard {
     background: #FFFFFF;

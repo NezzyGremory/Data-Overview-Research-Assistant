@@ -3,13 +3,13 @@ setlocal
 cd /d "%~dp0"
 
 set "PYTHON=.venv\Scripts\python.exe"
-set "APP_NAME=Data-Overview-Research-Assistant-v2.0.0-runtimefix"
+set "APP_NAME=Data-Overview-Research-Assistant-v3.0.0"
 set "APP_EXE_NAME=DORA.exe"
-set "APP_VERSION=2.0.0"
-set "BUILD_DIR=build\installer-dora-v2.0.0-runtimefix"
+set "APP_VERSION=3.0.0"
+set "BUILD_DIR=build\installer-dora-v3.0.0"
 set "PAYLOAD_ROOT=hasil_compile\%APP_NAME%\payload"
 set "PAYLOAD_DIR=%PAYLOAD_ROOT%\DORA"
-set "INSTALLER=hasil_compile\Data-Overview-Research-Assistant-v2.0.0-Setup.exe"
+set "INSTALLER=hasil_compile\Data-Overview-Research-Assistant-v3.0.0-Setup.exe"
 set "ISCC="
 
 if not exist "%PYTHON%" (

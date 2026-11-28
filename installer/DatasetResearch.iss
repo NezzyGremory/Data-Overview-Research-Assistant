@@ -1,5 +1,5 @@
 #define AppName "Data Overview & Research Assistant"
-#define AppVersion "2.0.0"
+#define AppVersion "3.0.0"
 #define AppPublisher "Metriks Studio"
 #define AppExeName "DORA.exe"
 
@@ -18,7 +18,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\hasil_compile
-OutputBaseFilename=Data-Overview-Research-Assistant-v2.0.0-Setup
+OutputBaseFilename=Data-Overview-Research-Assistant-v3.0.0-Setup
 SetupIconFile=..\app\ui\assets\dataset_research.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -31,7 +31,7 @@ Uninstallable=yes
 CreateAppDir=yes
 
 [Files]
-Source: "..\hasil_compile\Data-Overview-Research-Assistant-v2.0.0-runtimefix\payload\DORA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\hasil_compile\Data-Overview-Research-Assistant-v3.0.0\payload\DORA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
