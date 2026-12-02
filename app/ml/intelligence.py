@@ -47,6 +47,7 @@ class MLIntelligenceEngine:
         selected_features: Optional[list[str]] = None,
         test_size: Optional[float] = None,
         cv_folds: Optional[int] = None,
+        group_column: Optional[str] = None,
     ) -> Dict[str, Any]:
         if dataframe is None or dataframe.empty:
             return self._error("Dataset kosong.")
@@ -149,6 +150,10 @@ class MLIntelligenceEngine:
             columns = list(dict.fromkeys(selected_features))
             if target is not None and target not in columns and task not in {"clustering", "anomaly_detection"}:
                 columns.append(target)
+            # Split columns are needed by the evaluator but are never features.
+            for split_col in (group_column, time_column):
+                if split_col and split_col in dataframe.columns and split_col not in columns:
+                    columns.append(split_col)
             evaluation_frame = dataframe.loc[:, columns]
 
         # ---------------------------------------------------------
@@ -205,6 +210,11 @@ class MLIntelligenceEngine:
                         eval_kwargs["target"] = str(target)
                     if task == "time_series_forecasting":
                         eval_kwargs["time_column"] = time_column
+                    elif not is_unsupervised:
+                        if group_column:
+                            eval_kwargs["group_column"] = group_column
+                        elif time_column:
+                            eval_kwargs["time_column"] = time_column
 
                     evaluation = evaluator.evaluate(**eval_kwargs)
                 except Exception as exc:
@@ -219,9 +229,11 @@ class MLIntelligenceEngine:
             "selected_features": (
                 [str(time_column)] if time_column else []
             ) if task == "time_series_forecasting" else [
-                str(column) for column in evaluation_frame.columns if column != target
+                str(column) for column in evaluation_frame.columns
+                if column != target and column not in {group_column, time_column}
             ],
             "time_column": time_column if task == "time_series_forecasting" else None,
+            "split": evaluation.get("split"),
             "test_size": getattr(evaluator, "test_size", None),
             "cv_folds": getattr(evaluator, "cv", None),
             "random_state": getattr(evaluator, "random_state", None),

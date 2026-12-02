@@ -8,6 +8,8 @@ import math
 import re
 import pandas as pd
 
+from app.analyzer.multiple_testing import METHODS, annotate_results
+
 try:
     from jinja2 import Environment, FileSystemLoader, select_autoescape
     HAS_JINJA2 = True
@@ -120,7 +122,7 @@ class ReportGenerator:
             return str(value)
 
         inferential_results = []
-        for raw_result in analysis_data.get("inferential_statistics") or []:
+        for raw_result in annotate_results(analysis_data.get("inferential_statistics") or []):
             if not isinstance(raw_result, dict):
                 continue
             degrees = raw_result.get("degrees_of_freedom")
@@ -158,6 +160,13 @@ class ReportGenerator:
                 "statistic": format_statistic(raw_result.get("statistic")),
                 "degrees_of_freedom": degrees_display,
                 "p_value": format_statistic(raw_result.get("p_value")),
+                "p_adjusted": (
+                    f"{format_statistic(raw_result.get('p_adjusted'))} "
+                    f"({METHODS.get(raw_result.get('adjustment_method'), '')}; "
+                    f"{raw_result.get('family_size')} uji)"
+                    if raw_result.get("p_adjusted") is not None else ""
+                ),
+                "adjusted_decision": decision_labels.get(raw_result.get("adjusted_decision"), ""),
                 "decision": decision_labels.get(raw_result.get("decision"), str(raw_result.get("decision") or "Tidak tersedia")),
                 "hypothesis_null": str(hypotheses.get("null") or ""),
                 "hypothesis_alternative": str(hypotheses.get("alternative") or ""),
@@ -387,12 +396,17 @@ class ReportGenerator:
             "stratified_k_fold": "Stratified K-Fold Cross Validation",
             "stratified_kfold": "Stratified K-Fold Cross Validation",
             "k_fold": "K-Fold Cross Validation",
+            "stratified_group_k_fold": "Stratified Group K-Fold Cross Validation",
+            "group_k_fold": "Group K-Fold Cross Validation",
+            "time_series_split": "Time Series Split (urutan waktu dipertahankan)",
             "holdout": "Holdout",
             "chronological_holdout": "Holdout kronologis",
             "internal_cluster_validation": "Validasi internal clustering",
             "score_distribution": "Distribusi skor anomali",
         }
         validation_protocol = validation_names.get(validation, validation or "Belum Dievaluasi")
+        if folds and validation in {"stratified_group_k_fold", "group_k_fold", "time_series_split"}:
+            validation_protocol = f"{folds}-fold: {validation_protocol}"
         if folds and validation in {"stratified_k_fold", "stratified_kfold", "k_fold"}:
             validation_protocol = (
                 f"{folds}-Fold Cross Validation (stratified)"
@@ -850,7 +864,7 @@ class ReportGenerator:
                 )
             inferential_blocks.append(
                 "<div><h3>{name} — {status}</h3><p>Variabel: {variables}; N = {n}; "
-                "statistik = {statistic}; df = {df}; p-value = {p}</p>{hypotheses}"
+                "statistik = {statistic}; df = {df}; p-value = {p}{adjusted}</p>{hypotheses}"
                 "<p>Keputusan: {decision}; interval kepercayaan 95%: {interval}; "
                 "ukuran efek: {effect}</p><p>{interpretation}</p>"
                 "<ul>{assumptions}</ul></div>".format(
@@ -861,6 +875,11 @@ class ReportGenerator:
                     statistic=html.escape(item["statistic"]),
                     df=html.escape(item["degrees_of_freedom"]),
                     p=html.escape(item["p_value"]),
+                    adjusted=(
+                        "; p-value terkoreksi = " + html.escape(item["p_adjusted"])
+                        + (" — " + html.escape(item["adjusted_decision"]) if item.get("adjusted_decision") else "")
+                        if item.get("p_adjusted") else ""
+                    ),
                     hypotheses=hypotheses_html,
                     decision=html.escape(item["decision"]),
                     interval=html.escape(item["confidence_interval"]),

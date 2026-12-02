@@ -80,6 +80,58 @@ class RelationshipAnalyzer:
                 result.loc[right, left] = association
         return result
 
+    def rank_correlation(self, dataframe: pd.DataFrame, method: str = "spearman") -> pd.DataFrame:
+        """Spearman or Kendall correlation; catches monotonic, non-linear trends."""
+        if method not in {"spearman", "kendall"}:
+            raise ValueError("method harus 'spearman' atau 'kendall'.")
+        if dataframe is None or dataframe.empty:
+            return pd.DataFrame()
+        numeric = self._numeric_frame(self._sample(dataframe))
+        if numeric.shape[1] < 2:
+            return pd.DataFrame()
+        return numeric.corr(method=method, min_periods=3)
+
+    def mutual_information(self, dataframe: pd.DataFrame, target: str) -> pd.DataFrame:
+        """Mutual information of each feature with ``target`` (non-linear, any type).
+
+        A numeric target with more than 15 distinct values is treated as
+        continuous, otherwise as classes. Categorical features are ordinal
+        encoded. Scores are descriptive (nats), not significance tests.
+        """
+        from sklearn.feature_selection import mutual_info_classif, mutual_info_regression
+
+        empty = pd.DataFrame(columns=["feature", "mutual_information"])
+        if dataframe is None or dataframe.empty or target not in dataframe.columns:
+            return empty
+        sample = self._sample(dataframe).dropna(subset=[target])
+        y = sample[target]
+        features = [c for c in sample.columns if c != target][: self.MAX_NUMERIC_COLUMNS * 3]
+        if not features or len(sample) < 10:
+            return empty
+        X = pd.DataFrame(index=sample.index)
+        discrete = []
+        for column in features:
+            col = sample[column]
+            if pd.api.types.is_numeric_dtype(col) and not pd.api.types.is_bool_dtype(col):
+                col = pd.to_numeric(col, errors="coerce").replace([np.inf, -np.inf], np.nan)
+                X[column] = col.fillna(col.median() if col.notna().any() else 0.0)
+                discrete.append(False)
+            else:
+                X[column] = pd.factorize(col.astype(str))[0]
+                discrete.append(True)
+        if pd.api.types.is_numeric_dtype(y) and y.nunique() > 15:
+            y_values = pd.to_numeric(y, errors="coerce").replace([np.inf, -np.inf], np.nan)
+            keep = y_values.notna()
+            scores = mutual_info_regression(
+                X[keep], y_values[keep], discrete_features=discrete, random_state=42
+            )
+        else:
+            scores = mutual_info_classif(
+                X, pd.factorize(y.astype(str))[0], discrete_features=discrete, random_state=42
+            )
+        frame = pd.DataFrame({"feature": features, "mutual_information": np.round(scores, 6)})
+        return frame.sort_values("mutual_information", ascending=False).reset_index(drop=True)
+
     @classmethod
     def _numeric_frame(cls, dataframe: pd.DataFrame) -> pd.DataFrame:
         if dataframe is None or dataframe.empty:

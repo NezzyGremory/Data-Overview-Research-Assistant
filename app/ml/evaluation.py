@@ -22,11 +22,16 @@ from sklearn.metrics import (
     davies_bouldin_score,
 )
 from sklearn.model_selection import (
+    GroupKFold,
+    GroupShuffleSplit,
     KFold,
+    StratifiedGroupKFold,
     StratifiedKFold,
+    TimeSeriesSplit,
     cross_validate,
     train_test_split,
 )
+from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 
@@ -165,6 +170,7 @@ class MLEvaluator:
         task: str = "binary_classification",
         methods: Optional[List[str]] = None,
         time_column: Optional[str] = None,
+        group_column: Optional[str] = None,
     ) -> Dict[str, Any]:
         if dataframe is None or dataframe.empty:
             return self._error("Dataset kosong.")
@@ -231,11 +237,30 @@ class MLEvaluator:
         data = dataframe.copy()
         data = data.dropna(subset=[target]).reset_index(drop=True)
 
+        split_mode, split_column = "random", None
+        if group_column and time_column:
+            return self._error("Pilih kolom grup atau kolom waktu, tidak keduanya sekaligus.")
+        if group_column or time_column:
+            split_column = group_column or time_column
+            split_mode = "group" if group_column else "time"
+            if split_column not in data.columns:
+                return self._error(f"Kolom '{split_column}' tidak ditemukan dalam dataset.")
+            if split_column == target:
+                return self._error("Kolom grup/waktu tidak boleh sama dengan target.")
+            if split_mode == "group":
+                data = data.dropna(subset=[split_column]).reset_index(drop=True)
+            else:
+                order = self._time_order(data[split_column])
+                if order is None:
+                    return self._error(f"Kolom waktu '{split_column}' tidak dapat dibaca sebagai tanggal atau angka.")
+                data = data.loc[order].reset_index(drop=True)
+
         if len(data) < 10:
             return self._error("Dataset terlalu kecil untuk evaluation yang stabil.")
 
         X = data.drop(columns=[target])
         y = data[target]
+        split = (split_mode, split_column)
 
         if X.shape[1] == 0:
             return self._error("Tidak terdapat feature yang dapat digunakan.")
@@ -265,11 +290,7 @@ class MLEvaluator:
             if methods and not requested:
                 return self._error("Algoritma regresi yang dipilih tidak tersedia.")
             requested = requested or self.REGRESSION_METHODS
-            result = self._evaluate_supervised(X, y, task, requested)
-            result["excluded_target_copies"] = [str(column) for column in target_copies]
-            if target_copies:
-                result["message"] += " Fitur yang identik dengan target dikeluarkan: " + ", ".join(map(str, target_copies)) + "."
-            return result
+            return self._finish_supervised(X, y, task, requested, target_copies, split)
 
         class_count = int(y.nunique(dropna=True))
         if class_count < 2:
@@ -290,19 +311,58 @@ class MLEvaluator:
         if methods and not requested:
             return self._error("Algoritma klasifikasi yang dipilih tidak tersedia.")
         requested = requested or self.CLASSIFICATION_METHODS
-        result = self._evaluate_supervised(X, y, task, requested)
-        result["excluded_target_copies"] = [str(column) for column in target_copies]
+        return self._finish_supervised(X, y, task, requested, target_copies, split)
+
+    def _finish_supervised(
+        self, X, y, task, methods, target_copies, split,
+    ) -> Dict[str, Any]:
+        """Run the supervised evaluation and attach leakage notes."""
+        mode, column = split
+        feature_view = X.drop(columns=[column]) if column in X.columns else X
+        leakage = self._leakage_warnings(feature_view, y, task)
+        result = self._evaluate_supervised(X, y, task, methods, split=split)
+        result["excluded_target_copies"] = [str(c) for c in target_copies]
+        result["leakage_warnings"] = leakage
         if target_copies:
             result["message"] += " Fitur yang identik dengan target dikeluarkan: " + ", ".join(map(str, target_copies)) + "."
+        if leakage:
+            result["message"] += (
+                " Peringatan potensi kebocoran target pada kolom: "
+                + ", ".join(w["column"] for w in leakage)
+                + ". Kolom ini tidak dikeluarkan; periksa apakah nilainya baru diketahui setelah target terjadi."
+            )
         return result
 
     def _evaluate_supervised(
-        self, X: pd.DataFrame, y: pd.Series, task: str, methods: List[str]
+        self, X: pd.DataFrame, y: pd.Series, task: str, methods: List[str],
+        split: tuple = ("random", None),
     ) -> Dict[str, Any]:
         """Rank on development data, then evaluate the winner on an untouched test set."""
+        mode, column = split
+        groups = None
+        times = None
+        if mode != "random":
+            raw = X[column]
+            X = X.drop(columns=[column])
+            if mode == "group":
+                groups = raw.astype(str).reset_index(drop=True)
+            else:
+                times = raw.reset_index(drop=True)
+            X = X.reset_index(drop=True)
+            y = y.reset_index(drop=True)
+            if X.shape[1] == 0:
+                return self._error("Tidak terdapat feature selain kolom grup/waktu.")
+
         source_rows = len(X)
         if len(X) > self.max_cv_rows:
-            if task == "regression":
+            if mode == "group":
+                keep = self._sample_group_rows(groups, self.max_cv_rows)
+                X, y, groups = X.iloc[keep], y.iloc[keep], groups.iloc[keep]
+            elif mode == "time":
+                # Evenly spaced positions keep the chronological order intact.
+                keep = np.unique(np.linspace(0, len(X) - 1, self.max_cv_rows).astype(int))
+                X, y, times = X.iloc[keep], y.iloc[keep], times.iloc[keep]
+            elif task == "regression":
                 positions = np.random.RandomState(self.random_state).choice(
                     len(X), size=self.max_cv_rows, replace=False
                 )
@@ -312,6 +372,12 @@ class MLEvaluator:
                 X, y = self._stratified_sample(X, y, self.max_cv_rows)
                 X = X.reset_index(drop=True)
                 y = y.reset_index(drop=True)
+            X = X.reset_index(drop=True)
+            y = y.reset_index(drop=True)
+            if groups is not None:
+                groups = groups.reset_index(drop=True)
+            if times is not None:
+                times = times.reset_index(drop=True)
 
         is_classification = task != "regression"
         holdout_reason = None
@@ -319,22 +385,30 @@ class MLEvaluator:
             holdout_reason = "Minimal 50 baris diperlukan untuk uji akhir terpisah."
         elif is_classification and int(y.value_counts(dropna=False).min()) < 5:
             holdout_reason = "Setiap kelas memerlukan minimal 5 baris untuk uji akhir terpisah."
+        elif mode == "group" and groups.nunique() < 5:
+            holdout_reason = "Minimal 5 grup berbeda diperlukan untuk uji akhir terpisah."
 
-        X_train, y_train = X, y
+        X_train, y_train, groups_train = X, y, groups
         X_test = y_test = None
+        holdout_detail: Dict[str, Any] = {}
         if holdout_reason is None:
             try:
-                X_train, X_test, y_train, y_test = train_test_split(
-                    X, y, test_size=self.test_size, random_state=self.random_state,
-                    stratify=y if is_classification else None,
+                (X_train, X_test, y_train, y_test,
+                 groups_train, holdout_detail) = self._holdout_split(
+                    X, y, task, mode, groups, times,
                 )
             except ValueError as exc:
                 holdout_reason = f"Pemisahan uji akhir tidak memenuhi syarat: {exc}"
 
         if is_classification:
-            result = self._evaluate_classification(X_train, y_train, task, methods)
+            result = self._evaluate_classification(
+                X_train, y_train, task, methods, mode=mode, groups=groups_train,
+            )
         else:
-            result = self._evaluate_regression(X_train, y_train, methods)
+            result = self._evaluate_regression(
+                X_train, y_train, methods, mode=mode, groups=groups_train,
+            )
+        result["split"] = {"mode": mode, "column": column}
 
         result["dataset"] = {
             "rows": source_rows, "evaluated_rows": len(X),
@@ -370,7 +444,13 @@ class MLEvaluator:
                 }
             result["final_test"] = {
                 "status": "EVALUATED", "method_id": method_id, "method": best["method"],
-                "metrics": metrics, "validation": "independent_holdout",
+                "metrics": metrics,
+                "validation": {
+                    "random": "independent_holdout",
+                    "group": "group_holdout",
+                    "time": "temporal_holdout",
+                }[mode],
+                **holdout_detail,
                 "train_rows": len(X_train), "test_rows": len(X_test),
                 "test_size": self.test_size, "random_state": self.random_state,
                 "selection_basis": result["selection_basis"],
@@ -502,22 +582,21 @@ class MLEvaluator:
         y: pd.Series,
         task: str,
         methods: List[str],
+        mode: str = "random",
+        groups: Optional[pd.Series] = None,
     ) -> Dict[str, Any]:
         data_note = ""
 
-        if len(X) > self.max_cv_rows:
+        if len(X) > self.max_cv_rows and mode == "random":
             X, y = self._stratified_sample(X, y, self.max_cv_rows)
             data_note = f" Evaluasi menggunakan sampel {len(X):,} baris karena dataset sangat besar."
 
         min_class = int(y.value_counts(dropna=False).min())
-        folds = min(self.cv, min_class)
-        use_cv = folds >= 2
-
-        splitter = (
-            StratifiedKFold(n_splits=folds, shuffle=True, random_state=self.random_state)
-            if use_cv
-            else None
+        splitter, folds, use_cv, validation_name = self._cv_plan(
+            mode, y, groups, classification=True, max_folds=min_class,
         )
+        cv_groups = groups if mode == "group" else None
+        baseline = self._baseline(X, y, splitter, cv_groups, classification=True) if use_cv else None
 
         scoring = {
             "accuracy": "accuracy",
@@ -538,6 +617,14 @@ class MLEvaluator:
 
             try:
                 pipe = self._pipeline(X, model, method_id)
+                model_scoring = dict(scoring)
+                if task == "binary_classification" and (
+                    hasattr(model, "predict_proba") or hasattr(model, "decision_function")
+                ):
+                    model_scoring["roc_auc"] = "roc_auc"
+                    model_scoring["pr_auc"] = "average_precision"
+                extra_metrics: Dict[str, Any] = {}
+                ci95 = None
 
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -548,10 +635,17 @@ class MLEvaluator:
                             X,
                             y,
                             cv=splitter,
-                            scoring=scoring,
+                            groups=cv_groups,
+                            scoring=model_scoring,
                             n_jobs=self.n_jobs,
                             error_score="raise",
                         )
+                        if "test_roc_auc" in scores:
+                            extra_metrics = {
+                                "roc_auc": self._mean_pct(scores["test_roc_auc"]),
+                                "pr_auc": self._mean_pct(scores["test_pr_auc"]),
+                            }
+                        ci95 = self._ci95(scores["test_f1"] * 100.0)
 
                         metrics = {
                             "accuracy": self._mean_pct(scores["test_accuracy"]),
@@ -563,12 +657,9 @@ class MLEvaluator:
                         cv_std = round(float(np.std(stability_values)), 2)
                         cv_mean = metrics["f1_score"]
                     else:
-                        X_train, X_test, y_train, y_test = train_test_split(
-                            X,
-                            y,
-                            test_size=self.test_size,
-                            random_state=self.random_state,
-                            stratify=y if min_class >= 2 else None,
+                        X_train, X_test, y_train, y_test, _, _ = self._holdout_split(
+                            X, y, task, mode, groups, None,
+                            stratify=min_class >= 2,
                         )
                         pipe.fit(X_train, y_train)
                         predictions = pipe.predict(X_test)
@@ -577,17 +668,24 @@ class MLEvaluator:
                         cv_std = 0.0
                         cv_mean = metrics["f1_score"]
 
-                results.append({
+                entry = {
                     "method_id": method_id,
                     "method": method_name,
                     "status": "EVALUATED",
                     "metrics": metrics,
-                    "validation": "stratified_k_fold" if use_cv else "holdout",
+                    "validation": validation_name if use_cv else "holdout",
                     "folds": folds if use_cv else 1,
                     "stability": cv_std,
                     "cv_mean": cv_mean,
                     "cv_std": cv_std,
-                })
+                    "cv_ci95": ci95,
+                    "extra_metrics": extra_metrics,
+                    "beats_baseline": (
+                        bool(metrics["f1_score"] > baseline["metrics"]["f1_score"])
+                        if baseline else None
+                    ),
+                }
+                results.append(entry)
 
             except Exception as exc:
                 results.append({
@@ -615,16 +713,17 @@ class MLEvaluator:
             "task": task,
             "target": str(y.name),
             "dataset": {"rows": len(X), "features": X.shape[1]},
-            "validation": "stratified_k_fold" if use_cv else "holdout",
+            "validation": validation_name if use_cv else "holdout",
             "folds": folds if use_cv else 1,
             "metrics_used": ["accuracy", "precision", "recall", "f1_score"],
             "ranking_metric": "f1_score",
+            "baseline": baseline,
             "results": evaluated,
             "failed_methods": failed,
             "result_count": len(evaluated),
             "message": (
                 "Model benar-benar dilatih dan dibandingkan menggunakan "
-                f"{'Stratified K-Fold Cross Validation' if use_cv else 'holdout evaluation'}."
+                f"{self._validation_label(validation_name) if use_cv else 'holdout evaluation'}."
                 f"{data_note}"
             ),
         }
@@ -638,22 +737,21 @@ class MLEvaluator:
         X: pd.DataFrame,
         y: pd.Series,
         methods: List[str],
+        mode: str = "random",
+        groups: Optional[pd.Series] = None,
     ) -> Dict[str, Any]:
         data_note = ""
 
-        if len(X) > self.max_cv_rows:
+        if len(X) > self.max_cv_rows and mode == "random":
             X = X.sample(self.max_cv_rows, random_state=self.random_state)
             y = y.loc[X.index]
             data_note = f" Evaluasi menggunakan sampel {len(X):,} baris karena dataset sangat besar."
 
-        folds = min(self.cv, len(X))
-        use_cv = folds >= 2
-
-        splitter = (
-            KFold(n_splits=folds, shuffle=True, random_state=self.random_state)
-            if use_cv
-            else None
+        splitter, folds, use_cv, validation_name = self._cv_plan(
+            mode, y, groups, classification=False, max_folds=len(X),
         )
+        cv_groups = groups if mode == "group" else None
+        baseline = self._baseline(X, y, splitter, cv_groups, classification=False) if use_cv else None
 
         scoring = {
             "mae": "neg_mean_absolute_error",
@@ -673,6 +771,7 @@ class MLEvaluator:
 
             try:
                 pipe = self._pipeline(X, model, method_id)
+                ci95 = None
 
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -683,6 +782,7 @@ class MLEvaluator:
                             X,
                             y,
                             cv=splitter,
+                            groups=cv_groups,
                             scoring=scoring,
                             n_jobs=self.n_jobs,
                             error_score="raise",
@@ -698,14 +798,12 @@ class MLEvaluator:
                             "r2_score": round(float(np.mean(r2_values)), 4),
                         }
                         stability_values = r2_values
+                        ci95 = self._ci95(r2_values)
                         cv_std = round(float(np.std(stability_values)), 4)
                         cv_mean = metrics["r2_score"]
                     else:
-                        X_train, X_test, y_train, y_test = train_test_split(
-                            X,
-                            y,
-                            test_size=self.test_size,
-                            random_state=self.random_state,
+                        X_train, X_test, y_train, y_test, _, _ = self._holdout_split(
+                            X, y, "regression", mode, groups, None,
                         )
                         pipe.fit(X_train, y_train)
                         predictions = pipe.predict(X_test)
@@ -723,11 +821,16 @@ class MLEvaluator:
                     "method": method_name,
                     "status": "EVALUATED",
                     "metrics": metrics,
-                    "validation": "k_fold" if use_cv else "holdout",
+                    "validation": validation_name if use_cv else "holdout",
                     "folds": folds if use_cv else 1,
                     "stability": cv_std,
                     "cv_mean": cv_mean,
                     "cv_std": cv_std,
+                    "cv_ci95": ci95,
+                    "beats_baseline": (
+                        bool(metrics["rmse"] < baseline["metrics"]["rmse"])
+                        if baseline else None
+                    ),
                 })
 
             except Exception as exc:
@@ -756,16 +859,17 @@ class MLEvaluator:
             "task": "regression",
             "target": str(y.name),
             "dataset": {"rows": len(X), "features": X.shape[1]},
-            "validation": "k_fold" if use_cv else "holdout",
+            "validation": validation_name if use_cv else "holdout",
             "folds": folds if use_cv else 1,
             "metrics_used": ["mae", "rmse", "r2_score"],
             "ranking_metric": "r2_score",
+            "baseline": baseline,
             "results": evaluated,
             "failed_methods": failed,
             "result_count": len(evaluated),
             "message": (
                 "Model benar-benar dilatih dan dibandingkan menggunakan "
-                f"{'K-Fold Cross Validation' if use_cv else 'holdout evaluation'}."
+                f"{self._validation_label(validation_name) if use_cv else 'holdout evaluation'}."
                 f"{data_note}"
             ),
         }
@@ -798,11 +902,14 @@ class MLEvaluator:
             spec = ModelRegistry.get_spec(method_id)
             method_name = spec.name if spec else self._pretty_name(method_id)
 
+            dbscan_eps = None
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
 
-                    if hasattr(model, "fit_predict"):
+                    if method_id == "dbscan":
+                        labels, dbscan_eps = self._tune_dbscan(model, X_trans)
+                    elif hasattr(model, "fit_predict"):
                         labels = model.fit_predict(X_trans)
                     elif hasattr(model, "predict"):
                         model.fit(X_trans)
@@ -862,6 +969,7 @@ class MLEvaluator:
                     "stability": None,
                     "cv_mean": None,
                     "cv_std": None,
+                    **({"parameters": {"eps": round(float(dbscan_eps), 4)}} if method_id == "dbscan" and dbscan_eps else {}),
                 })
 
             except Exception as exc:
@@ -1112,6 +1220,293 @@ class MLEvaluator:
             warnings.simplefilter("ignore")
             parsed = pd.to_datetime(sample, errors="coerce")
         return float(parsed.notna().mean()) >= 0.8
+
+    # =========================================================
+    # DBSCAN PARAMETER SELECTION
+    # =========================================================
+
+    def _tune_dbscan(self, model, X_trans):
+        """Choose eps from the data instead of a fixed 0.5.
+
+        Candidates are quantiles of each row's distance to its k-th neighbour
+        (k = min_samples). The candidate with at least two clusters, at most
+        half the rows as noise and the best silhouette wins. If none
+        qualifies, the registry default is kept and the result is reported as
+        not evaluable rather than forced.
+        """
+        from sklearn.cluster import DBSCAN
+        from sklearn.neighbors import NearestNeighbors
+
+        min_samples = int(getattr(model, "min_samples", 5))
+        n = len(X_trans)
+        if n <= min_samples + 1:
+            return model.fit_predict(X_trans), None
+        sample = X_trans
+        if n > 5000:
+            idx = np.random.RandomState(self.random_state).choice(n, 5000, replace=False)
+            sample = X_trans[idx]
+        k = min(min_samples, len(sample) - 1)
+        distances = NearestNeighbors(n_neighbors=k + 1).fit(sample).kneighbors(sample)[0][:, -1]
+        candidates = sorted({float(np.quantile(distances, q)) for q in (0.5, 0.6, 0.7, 0.8, 0.9, 0.95)})
+        best = None
+        for eps in candidates:
+            if eps <= 0:
+                continue
+            labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(X_trans)
+            mask = labels != -1
+            clusters = len(np.unique(labels[mask]))
+            if clusters < 2 or mask.sum() <= clusters or (~mask).mean() > 0.5:
+                continue
+            try:
+                score = float(silhouette_score(X_trans[mask], labels[mask]))
+            except ValueError:
+                continue
+            if best is None or score > best[0]:
+                best = (score, eps, labels)
+        if best is None:
+            return model.fit_predict(X_trans), float(model.eps)
+        return best[2], best[1]
+
+    # =========================================================
+    # BASELINE AND UNCERTAINTY
+    # =========================================================
+
+    def _baseline(self, X, y, splitter, groups, classification):
+        """Score a no-information model with the same folds as the candidates.
+
+        A candidate that does not beat this has learned nothing useful.
+        """
+        placeholder = np.zeros((len(y), 1))
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                if classification:
+                    scores = cross_validate(
+                        DummyClassifier(strategy="most_frequent"), placeholder, y,
+                        cv=splitter, groups=groups,
+                        scoring={"accuracy": "accuracy", "f1": "f1_weighted"},
+                    )
+                    return {
+                        "method": "Majority class (baseline)",
+                        "metrics": {
+                            "accuracy": self._mean_pct(scores["test_accuracy"]),
+                            "f1_score": self._mean_pct(scores["test_f1"]),
+                        },
+                    }
+                scores = cross_validate(
+                    DummyRegressor(strategy="mean"), placeholder, y,
+                    cv=splitter, groups=groups,
+                    scoring={"mse": "neg_mean_squared_error", "mae": "neg_mean_absolute_error", "r2": "r2"},
+                )
+                return {
+                    "method": "Mean predictor (baseline)",
+                    "metrics": {
+                        "mae": round(float(np.mean(-scores["test_mae"])), 4),
+                        "rmse": round(float(np.sqrt(np.mean(-scores["test_mse"]))), 4),
+                        "r2_score": round(float(np.mean(scores["test_r2"])), 4),
+                    },
+                }
+        except Exception:
+            return None
+
+    @staticmethod
+    def _ci95(values):
+        """Approximate 95% t-interval over fold scores.
+
+        Folds share training data, so the true uncertainty is larger than this
+        interval suggests; treat it as a lower bound on the spread.
+        """
+        values = np.asarray(values, dtype=float)
+        values = values[np.isfinite(values)]
+        if len(values) < 2:
+            return None
+        from scipy import stats as _stats
+        mean = float(values.mean())
+        margin = float(
+            _stats.t.ppf(0.975, len(values) - 1) * values.std(ddof=1) / np.sqrt(len(values))
+        )
+        return [round(mean - margin, 4), round(mean + margin, 4)]
+
+    # =========================================================
+    # SPLIT STRATEGIES (random / group / time)
+    # =========================================================
+
+    _VALIDATION_LABELS = {
+        "stratified_k_fold": "Stratified K-Fold Cross Validation",
+        "k_fold": "K-Fold Cross Validation",
+        "stratified_group_k_fold": "Stratified Group K-Fold Cross Validation",
+        "group_k_fold": "Group K-Fold Cross Validation",
+        "time_series_split": "Time Series Split (urutan waktu dipertahankan)",
+    }
+
+    def _validation_label(self, name: str) -> str:
+        return self._VALIDATION_LABELS.get(name, name)
+
+    @staticmethod
+    def _time_order(series: pd.Series):
+        """Row labels in chronological order, or None if unreadable."""
+        if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+            values = pd.to_numeric(series, errors="coerce")
+        else:
+            values = pd.to_datetime(series, errors="coerce")
+        valid = values.notna()
+        if valid.sum() < max(10, int(len(series) * 0.8)):
+            return None
+        return values[valid].sort_values(kind="stable").index
+
+    def _sample_group_rows(self, groups: pd.Series, limit: int) -> np.ndarray:
+        """Pick whole groups at random until about `limit` rows are covered."""
+        rng = np.random.RandomState(self.random_state)
+        sizes = groups.value_counts()
+        chosen, total = [], 0
+        for name in rng.permutation(sizes.index.to_numpy()):
+            if total >= limit:
+                break
+            chosen.append(name)
+            total += int(sizes[name])
+        return np.flatnonzero(groups.isin(chosen).to_numpy())
+
+    def _cv_plan(self, mode, y, groups, classification, max_folds):
+        """Return (splitter, folds, use_cv, validation_name)."""
+        if mode == "group":
+            folds = min(self.cv, int(groups.nunique()), max_folds)
+            if folds < 2:
+                return None, 1, False, "holdout"
+            if classification:
+                return (
+                    StratifiedGroupKFold(n_splits=folds, shuffle=True, random_state=self.random_state),
+                    folds, True, "stratified_group_k_fold",
+                )
+            return GroupKFold(n_splits=folds), folds, True, "group_k_fold"
+        if mode == "time":
+            folds = min(self.cv, max_folds - 1, len(y) // 2 - 1)
+            if folds < 2:
+                return None, 1, False, "holdout"
+            return TimeSeriesSplit(n_splits=folds), folds, True, "time_series_split"
+        folds = min(self.cv, max_folds)
+        if folds < 2:
+            return None, 1, False, "holdout"
+        if classification:
+            return (
+                StratifiedKFold(n_splits=folds, shuffle=True, random_state=self.random_state),
+                folds, True, "stratified_k_fold",
+            )
+        return (
+            KFold(n_splits=folds, shuffle=True, random_state=self.random_state),
+            folds, True, "k_fold",
+        )
+
+    def _holdout_split(self, X, y, task, mode, groups, times, stratify=None):
+        """Split off an untouched test set that respects the chosen mode.
+
+        Returns X_train, X_test, y_train, y_test, groups_train, detail.
+        """
+        classification = task != "regression"
+        if stratify is None:
+            stratify = classification
+        if mode == "group":
+            splitter = GroupShuffleSplit(
+                n_splits=1, test_size=self.test_size, random_state=self.random_state,
+            )
+            train_idx, test_idx = next(splitter.split(X, y, groups=groups))
+            overlap = set(groups.iloc[train_idx]) & set(groups.iloc[test_idx])
+            detail = {"group_overlap": len(overlap)}
+            groups_train = groups.iloc[train_idx].reset_index(drop=True)
+        elif mode == "time":
+            holdout = max(1, int(np.ceil(len(X) * self.test_size)))
+            cut = len(X) - holdout
+            train_idx, test_idx = np.arange(cut), np.arange(cut, len(X))
+            detail = {}
+            if times is not None:
+                detail = {
+                    "train_until": str(times.iloc[cut - 1]),
+                    "test_from": str(times.iloc[cut]),
+                }
+            groups_train = None
+        else:
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y, test_size=self.test_size, random_state=self.random_state,
+                stratify=y if (classification and stratify) else None,
+            )
+            return X_train, X_test, y_train, y_test, None, {}
+
+        X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+        y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
+        if classification and y_train.nunique() < 2:
+            raise ValueError("data latih hanya memuat satu kelas")
+        return (
+            X_train.reset_index(drop=True), X_test.reset_index(drop=True),
+            y_train.reset_index(drop=True), y_test.reset_index(drop=True),
+            groups_train, detail,
+        )
+
+    # =========================================================
+    # TARGET LEAKAGE WARNINGS
+    # =========================================================
+
+    def _leakage_warnings(self, X: pd.DataFrame, y: pd.Series, task: str) -> List[Dict[str, Any]]:
+        """Flag columns that look like a restatement of the target.
+
+        Warning only: a strong legitimate predictor can trip these, so the
+        columns are reported, never removed.
+        """
+        found: List[Dict[str, Any]] = []
+        if len(X) < 20:
+            return found
+        if len(X) > 20_000:
+            idx = np.random.RandomState(self.random_state).choice(len(X), 20_000, replace=False)
+            X, y = X.iloc[idx], y.iloc[idx]
+        regression = task == "regression"
+        y_num = pd.to_numeric(y, errors="coerce") if regression else None
+
+        for column in list(X.columns)[:200]:
+            col = X[column]
+            try:
+                if pd.api.types.is_bool_dtype(col):
+                    col = col.astype(int)
+                if pd.api.types.is_numeric_dtype(col):
+                    if col.nunique(dropna=True) < 2:
+                        continue
+                    if regression:
+                        pair = pd.DataFrame({"a": col.values, "b": y_num.values})
+                        pair = pair.replace([np.inf, -np.inf], np.nan).dropna()
+                        if len(pair) < 20:
+                            continue
+                        rho = abs(pair["a"].rank().corr(pair["b"].rank()))
+                        pearson = abs(pair["a"].corr(pair["b"]))
+                        score = max(0.0 if rho != rho else rho, 0.0 if pearson != pearson else pearson)
+                        if score >= 0.995:
+                            found.append({
+                                "column": str(column), "kind": "near_copy_of_target",
+                                "score": round(float(score), 4),
+                                "reason": f"Korelasi dengan target {score:.3f}; kolom hampir menyalin target.",
+                            })
+                    else:
+                        pair = pd.DataFrame({"a": col.values, "b": y.values})
+                        pair = pair.replace([np.inf, -np.inf], np.nan).dropna()
+                        if len(pair) < 20:
+                            continue
+                        ranges = pair.groupby("b")["a"].agg(["min", "max"]).sort_values("min")
+                        mins = ranges["min"].to_numpy()[1:]
+                        maxs = ranges["max"].to_numpy()[:-1]
+                        if len(ranges) >= 2 and (mins > maxs).all():
+                            found.append({
+                                "column": str(column), "kind": "perfect_separator",
+                                "score": 1.0,
+                                "reason": "Rentang nilai tiap kelas tidak tumpang tindih; kolom memisahkan kelas dengan sempurna.",
+                            })
+                elif not regression:
+                    pair = pd.DataFrame({"a": col.astype(str).values, "b": y.values})
+                    levels = pair["a"].nunique()
+                    if 2 <= levels <= len(pair) * 0.5 and (pair.groupby("a")["b"].nunique() == 1).all():
+                        found.append({
+                            "column": str(column), "kind": "determines_target",
+                            "score": 1.0,
+                            "reason": "Setiap nilai kolom hanya muncul dengan satu nilai target.",
+                        })
+            except Exception:
+                continue
+        return found
 
     # =========================================================
     # SAMPLING
