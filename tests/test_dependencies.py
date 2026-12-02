@@ -30,9 +30,17 @@ def test_preflight_check_builtins_ready():
     assert len(res["missing_packages"]) == 0
 
 
-def test_preflight_check_flags_missing_package_with_fallback():
+def test_preflight_check_flags_missing_package_with_fallback(monkeypatch):
+    from app.ml.graph import dependencies
+
+    # Simulate xgboost being absent so the result does not depend on the
+    # packages installed in the machine running the tests.
+    real = dependencies.is_package_installed
+    monkeypatch.setattr(
+        dependencies, "is_package_installed",
+        lambda name: False if name == "xgboost" else real(name),
+    )
     engine = GraphEngine()
-    # plugin:xgboost:classifier requires xgboost which is not installed
     nodes = [
         {"id": "xgb", "spec_id": "plugin:xgboost:classifier"},
     ]

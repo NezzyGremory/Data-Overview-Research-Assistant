@@ -25,6 +25,7 @@ from sklearn.model_selection import (
     GroupKFold,
     GroupShuffleSplit,
     KFold,
+    RandomizedSearchCV,
     StratifiedGroupKFold,
     StratifiedKFold,
     TimeSeriesSplit,
@@ -32,6 +33,7 @@ from sklearn.model_selection import (
     train_test_split,
 )
 from sklearn.dummy import DummyClassifier, DummyRegressor
+from sklearn.inspection import permutation_importance
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 
@@ -90,6 +92,36 @@ class _FoldFeaturePreparation(BaseEstimator, TransformerMixin):
                 [np.inf, -np.inf], np.nan
             )
         return transformed.loc[:, self.feature_columns_]
+
+
+TUNING_GRIDS: Dict[str, Dict[str, list]] = {
+    "logistic_regression": {"C": [0.01, 0.1, 1.0, 10.0, 100.0]},
+    "ridge_regression": {"alpha": [0.01, 0.1, 1.0, 10.0, 100.0]},
+    "lasso_regression": {"alpha": [0.0001, 0.001, 0.01, 0.1, 1.0]},
+    "elasticnet_regression": {"alpha": [0.001, 0.01, 0.1, 1.0], "l1_ratio": [0.1, 0.5, 0.9]},
+    "decision_tree_classifier": {"max_depth": [3, 5, 8, 12, None], "min_samples_leaf": [1, 3, 5, 10]},
+    "decision_tree_regressor": {"max_depth": [3, 5, 8, 12, None], "min_samples_leaf": [1, 3, 5, 10]},
+    "random_forest_classifier": {"n_estimators": [100, 200, 300], "max_depth": [None, 6, 12], "min_samples_leaf": [1, 3, 5]},
+    "random_forest_regressor": {"n_estimators": [100, 200, 300], "max_depth": [None, 6, 12], "min_samples_leaf": [1, 3, 5]},
+    "extra_trees_classifier": {"n_estimators": [100, 200, 300], "max_depth": [None, 6, 12], "min_samples_leaf": [1, 3, 5]},
+    "extra_trees_regressor": {"n_estimators": [100, 200, 300], "max_depth": [None, 6, 12], "min_samples_leaf": [1, 3, 5]},
+    "gradient_boosting_classifier": {"n_estimators": [100, 200], "learning_rate": [0.03, 0.1, 0.2], "max_depth": [2, 3, 4]},
+    "gradient_boosting_regressor": {"n_estimators": [100, 200], "learning_rate": [0.03, 0.1, 0.2], "max_depth": [2, 3, 4]},
+    "hist_gradient_boosting_classifier": {"learning_rate": [0.03, 0.1, 0.2], "max_leaf_nodes": [15, 31, 63]},
+    "hist_gradient_boosting_regressor": {"learning_rate": [0.03, 0.1, 0.2], "max_leaf_nodes": [15, 31, 63]},
+    "adaboost_classifier": {"n_estimators": [50, 100, 200], "learning_rate": [0.1, 0.5, 1.0]},
+    "adaboost_regressor": {"n_estimators": [50, 100, 200], "learning_rate": [0.1, 0.5, 1.0]},
+    "svm_classifier": {"C": [0.1, 1.0, 10.0], "gamma": ["scale", "auto"]},
+    "svr": {"C": [0.1, 1.0, 10.0], "gamma": ["scale", "auto"]},
+    "knn_classifier": {"n_neighbors": [3, 5, 9, 15], "weights": ["uniform", "distance"]},
+    "knn_regressor": {"n_neighbors": [3, 5, 9, 15], "weights": ["uniform", "distance"]},
+    "xgboost_classifier": {"n_estimators": [100, 200], "max_depth": [3, 5, 7], "learning_rate": [0.03, 0.1, 0.2]},
+    "xgboost_regressor": {"n_estimators": [100, 200], "max_depth": [3, 5, 7], "learning_rate": [0.03, 0.1, 0.2]},
+    "lightgbm_classifier": {"n_estimators": [100, 200], "num_leaves": [15, 31, 63], "learning_rate": [0.03, 0.1, 0.2]},
+    "lightgbm_regressor": {"n_estimators": [100, 200], "num_leaves": [15, 31, 63], "learning_rate": [0.03, 0.1, 0.2]},
+    "catboost_classifier": {"depth": [4, 6, 8], "learning_rate": [0.03, 0.1, 0.2]},
+    "catboost_regressor": {"depth": [4, 6, 8], "learning_rate": [0.03, 0.1, 0.2]},
+}
 
 
 class MLEvaluator:
@@ -152,7 +184,12 @@ class MLEvaluator:
         cv: int = 3,
         max_cv_rows: int = 20_000,
         n_jobs: int = 1,
+        tune: bool = False,
+        tune_iterations: int = 8,
     ) -> None:
+        self.tune = tune
+        self.tune_iterations = tune_iterations
+        self._tune_ctx = None
         self.test_size = test_size
         self.random_state = random_state
         self.cv = cv
@@ -320,7 +357,27 @@ class MLEvaluator:
         mode, column = split
         feature_view = X.drop(columns=[column]) if column in X.columns else X
         leakage = self._leakage_warnings(feature_view, y, task)
-        result = self._evaluate_supervised(X, y, task, methods, split=split)
+        tuning_note = None
+        self._tune_ctx = None
+        if self.tune:
+            if mode == "group":
+                tuning_note = "Tuning belum didukung untuk mode grup (pemilihan inner-CV akan melanggar batas grup); dilewati."
+            else:
+                self._tune_ctx = {"classification": task != "regression", "mode": mode}
+        try:
+            result = self._evaluate_supervised(X, y, task, methods, split=split)
+        finally:
+            self._tune_ctx = None
+        result["tuning"] = {
+            "enabled": bool(self.tune and tuning_note is None),
+            "iterations": self.tune_iterations if self.tune and tuning_note is None else 0,
+            "inner_cv": 3,
+            "note": tuning_note or (
+                "Pencarian acak di dalam setiap fold latih (nested CV); skor tidak memakai data uji fold. "
+                "Praproses di-fit pada fold latih luar, sehingga pemilihan parameter dalam sedikit optimistis, bukan skor luar."
+                if self.tune else ""
+            ),
+        }
         result["excluded_target_copies"] = [str(c) for c in target_copies]
         result["leakage_warnings"] = leakage
         if target_copies:
@@ -454,6 +511,11 @@ class MLEvaluator:
                 "train_rows": len(X_train), "test_rows": len(X_test),
                 "test_size": self.test_size, "random_state": self.random_state,
                 "selection_basis": result["selection_basis"],
+                "tuned": hasattr(pipe.named_steps["model"], "best_params_"),
+                "best_params": self._jsonable(getattr(pipe.named_steps["model"], "best_params_", None)),
+                "feature_importance": self._permutation_importance(
+                    pipe, X_test, y_test, is_classification,
+                ),
             }
             result["message"] += " Model teratas diuji sekali pada data akhir yang tidak dipakai memilih model."
         except Exception as exc:
@@ -1131,8 +1193,28 @@ class MLEvaluator:
         return Pipeline([
             ("feature_preparation", _FoldFeaturePreparation()),
             ("preprocessor", preprocessor),
-            ("model", model),
+            ("model", self._maybe_tune(model, method_id)),
         ])
+
+    def _maybe_tune(self, model, method_id: str):
+        ctx = self._tune_ctx
+        grid = TUNING_GRIDS.get(method_id)
+        if not ctx or not grid or model is None:
+            return model
+        if ctx["mode"] == "time":
+            inner = TimeSeriesSplit(n_splits=3)
+        elif ctx["classification"]:
+            inner = StratifiedKFold(n_splits=3, shuffle=True, random_state=self.random_state)
+        else:
+            inner = KFold(n_splits=3, shuffle=True, random_state=self.random_state)
+        size = 1
+        for values in grid.values():
+            size *= len(values)
+        return RandomizedSearchCV(
+            model, grid, n_iter=min(self.tune_iterations, size), cv=inner,
+            scoring="f1_weighted" if ctx["classification"] else "r2",
+            random_state=self.random_state, n_jobs=self.n_jobs, error_score="raise",
+        )
 
     def _build_preprocessor(
         self,
@@ -1220,6 +1302,132 @@ class MLEvaluator:
             warnings.simplefilter("ignore")
             parsed = pd.to_datetime(sample, errors="coerce")
         return float(parsed.notna().mean()) >= 0.8
+
+    # =========================================================
+    # FEATURE IMPORTANCE AND MODEL EXPORT
+    # =========================================================
+
+    @staticmethod
+    def _jsonable(params):
+        if not params:
+            return None
+        out = {}
+        for key, value in params.items():
+            out[str(key)] = value.item() if hasattr(value, "item") else value
+        return out
+
+    def _permutation_importance(self, pipe, X_test, y_test, classification, top=20):
+        """Score drop when a raw column is shuffled, on the untouched test set.
+
+        This measures what the fitted model relies on, not causal effect, and
+        correlated columns can share or hide importance.
+        """
+        if X_test.shape[1] > 150 or len(X_test) < 5:
+            return []
+        try:
+            if len(X_test) > 2000:
+                idx = np.random.RandomState(self.random_state).choice(len(X_test), 2000, replace=False)
+                X_test, y_test = X_test.iloc[idx], y_test.iloc[idx]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                result = permutation_importance(
+                    pipe, X_test, y_test,
+                    scoring="f1_weighted" if classification else "r2",
+                    n_repeats=5, random_state=self.random_state, n_jobs=1,
+                )
+        except Exception:
+            return []
+        order = np.argsort(result.importances_mean)[::-1][:top]
+        return [
+            {
+                "feature": str(X_test.columns[i]),
+                "importance": round(float(result.importances_mean[i]), 5),
+                "std": round(float(result.importances_std[i]), 5),
+            }
+            for i in order
+        ]
+
+    def export_model(
+        self,
+        dataframe: pd.DataFrame,
+        target: str,
+        task: str,
+        method_id: str,
+        path: str,
+        group_column: Optional[str] = None,
+        time_column: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Fit one model on all rows and save it with its metadata (joblib).
+
+        The file is a pickle: only load files you created yourself or trust.
+        Metrics for this model come from ``evaluate``; the exported fit uses
+        every row, so it has no held-out score of its own.
+        """
+        import platform
+        import sys
+
+        import joblib
+        import sklearn
+
+        if task not in {"binary_classification", "multiclass_classification", "regression"}:
+            raise ValueError("Ekspor model hanya untuk klasifikasi dan regresi.")
+        if target not in dataframe.columns:
+            raise ValueError(f"Target '{target}' tidak ditemukan.")
+        data = dataframe.dropna(subset=[target]).reset_index(drop=True)
+        drop = [c for c in (group_column, time_column) if c and c in data.columns]
+        X = data.drop(columns=[target] + drop)
+        y = data[target]
+        copies = [c for c in X.columns if X[c].equals(y)]
+        X = X.drop(columns=copies)
+        if task == "regression":
+            finite = np.isfinite(pd.to_numeric(y, errors="coerce").to_numpy(dtype=float))
+            X, y = X.loc[finite].reset_index(drop=True), y.loc[finite].reset_index(drop=True)
+        if X.shape[1] == 0 or len(X) < 10:
+            raise ValueError("Data tidak cukup untuk melatih model.")
+        model = self._get_model_instance(method_id)
+        if model is None:
+            raise ValueError(f"Model '{method_id}' tidak tersedia.")
+        self._tune_ctx = (
+            {"classification": task != "regression", "mode": "time" if time_column else "random"}
+            if self.tune else None
+        )
+        try:
+            pipe = self._pipeline(X, model, method_id)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                pipe.fit(X, y)
+        finally:
+            self._tune_ctx = None
+        step = pipe.named_steps["model"]
+        metadata = {
+            "method_id": method_id,
+            "task": task,
+            "target": str(target),
+            "features": [str(c) for c in X.columns],
+            "excluded_target_copies": [str(c) for c in copies],
+            "rows_trained": int(len(X)),
+            "best_params": self._jsonable(getattr(step, "best_params_", None)),
+            "random_state": self.random_state,
+            "created": pd.Timestamp.now(tz="UTC").isoformat(),
+            "versions": {
+                "python": sys.version.split()[0],
+                "scikit-learn": sklearn.__version__,
+                "pandas": pd.__version__,
+                "numpy": np.__version__,
+                "platform": platform.platform(),
+            },
+            "note": "Dilatih pada seluruh baris; tidak ada skor uji sendiri. File joblib/pickle: muat hanya dari sumber tepercaya.",
+        }
+        joblib.dump({"pipeline": pipe, "metadata": metadata}, path)
+        return metadata
+
+    @staticmethod
+    def load_exported_model(path: str):
+        """Return (pipeline, metadata). Trusted files only (pickle)."""
+        import joblib
+
+        bundle = joblib.load(path)
+        return bundle["pipeline"], bundle["metadata"]
 
     # =========================================================
     # DBSCAN PARAMETER SELECTION
@@ -1506,7 +1714,72 @@ class MLEvaluator:
                         })
             except Exception:
                 continue
+        flagged = {w["column"] for w in found}
+        found.extend(self._single_feature_leakage(X, y, regression, flagged))
         return found
+
+    def _single_feature_leakage(self, X, y, regression, already):
+        """Flag columns that alone predict the target almost perfectly.
+
+        A depth-limited tree is cross-validated on each column separately, so
+        non-linear and non-monotonic restatements of the target (for example a
+        square or a bucketed copy) are caught where correlation is blind.
+        Strong but legitimate predictors can trigger this; it only warns.
+        """
+        from sklearn.model_selection import cross_val_score
+        from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+
+        out = []
+        if len(X) > 5000:
+            idx = np.random.RandomState(self.random_state).choice(len(X), 5000, replace=False)
+            X, y = X.iloc[idx], y.iloc[idx]
+        y_arr = pd.to_numeric(y, errors="coerce").to_numpy(dtype=float) if regression else pd.factorize(y.astype(str))[0]
+        if not regression and len(np.unique(y_arr)) < 2:
+            return out
+        folds = 5 if regression else min(5, int(pd.Series(y_arr).value_counts().min()))
+        if folds < 2:
+            return out
+        for column in list(X.columns)[:60]:
+            if str(column) in already:
+                continue
+            col = X[column]
+            try:
+                if pd.api.types.is_numeric_dtype(col) and not pd.api.types.is_bool_dtype(col):
+                    values = pd.to_numeric(col, errors="coerce").replace([np.inf, -np.inf], np.nan)
+                    if values.nunique(dropna=True) < 2:
+                        continue
+                    values = values.fillna(values.median())
+                else:
+                    codes = pd.factorize(col.astype(str))[0]
+                    if len(np.unique(codes)) < 2 or len(np.unique(codes)) > len(col) * 0.5:
+                        continue
+                    values = pd.Series(codes, index=col.index)
+                mask = np.isfinite(y_arr)
+                feature = values.to_numpy(dtype=float)[mask].reshape(-1, 1)
+                target = y_arr[mask]
+                if len(target) < 30:
+                    continue
+                if regression:
+                    model = DecisionTreeRegressor(max_depth=8, min_samples_leaf=3, random_state=self.random_state)
+                    score = float(np.mean(cross_val_score(model, feature, target, cv=folds, scoring="r2")))
+                    hit = score >= 0.93  # trees are step functions: smooth maps score a bit under 1
+                else:
+                    model = DecisionTreeClassifier(max_depth=8, min_samples_leaf=3, random_state=self.random_state)
+                    score = float(np.mean(cross_val_score(model, feature, target, cv=folds, scoring="accuracy")))
+                    majority = float(pd.Series(target).value_counts(normalize=True).iloc[0])
+                    hit = score >= 0.98 and score > majority + 0.05
+                if hit:
+                    out.append({
+                        "column": str(column), "kind": "single_feature_near_perfect",
+                        "score": round(score, 4),
+                        "reason": (
+                            f"Kolom ini sendirian memprediksi target hampir sempurna (CV {score:.3f}); "
+                            "periksa apakah nilainya baru diketahui setelah target terjadi."
+                        ),
+                    })
+            except Exception:
+                continue
+        return out
 
     # =========================================================
     # SAMPLING

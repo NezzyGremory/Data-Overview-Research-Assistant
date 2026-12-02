@@ -2009,8 +2009,12 @@ class UploadPage(QWidget):
         self.upload_button.setText("")
         self.upload_button.setAccessibleName("Upload Dataset")
         self.upload_button.setObjectName("datasetPreviewUploadButton")
-        self.upload_button.setFixedSize(ui_px(194), ui_px(46))
+        # Fixed height only: an explicit minimum width would stop the inner
+        # layout from growing the button to fit "Upload Dataset" (the design
+        # width of 194 px is about 2 px short of the rendered text).
+        self.upload_button.setFixedHeight(ui_px(46))
         upload_button_layout = QHBoxLayout(self.upload_button)
+        upload_button_layout.setSizeConstraint(QLayout.SetMinimumSize)
         upload_button_layout.setContentsMargins(ui_px(12), 0, ui_px(10), 0)
         upload_button_layout.setSpacing(ui_px(10))
         upload_icon = QLabel()
@@ -4360,9 +4364,10 @@ class AnalysisPage(QWidget):
         self.chart_type_group, self.chart_type_label = self._chart_control_group("Chart Type", self.chart_type)
         self.chart_column_group, self.chart_column_label = self._chart_control_group("Column", self.chart_column)
         self.chart_second_column_group, self.chart_second_column_label = self._chart_control_group("Group", self.chart_second_column)
-        self.chart_type_label.setFixedWidth(ui_px(76))
-        self.chart_column_label.setFixedWidth(ui_px(48))
-        self.chart_second_column_label.setFixedWidth(ui_px(52))
+        # Design widths are minimums; the label may grow to fit its text.
+        self.chart_type_label.setMinimumWidth(ui_px(76))
+        self.chart_column_label.setMinimumWidth(ui_px(48))
+        self.chart_second_column_label.setMinimumWidth(ui_px(52))
         for label in (self.chart_type_label, self.chart_column_label, self.chart_second_column_label):
             label.setFixedHeight(ui_px(24))
         controls.addWidget(self.chart_type_group)
@@ -4404,6 +4409,8 @@ class AnalysisPage(QWidget):
         layout.setSpacing(ui_px(10))
         label = QLabel(label_text)
         label.setObjectName("analysisControlLabel")
+        # Labels keep their text width; the combo boxes absorb narrow windows.
+        label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         layout.addWidget(label)
         layout.addWidget(control)
         return group, label
