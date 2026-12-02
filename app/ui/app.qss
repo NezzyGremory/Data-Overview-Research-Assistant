@@ -1681,7 +1681,7 @@ QFrame#contentCard[researchGapExplanation="true"] {
 #accessibilitySectionDescription,
 #accessibilityVoiceStatus { color: #52657B; font-size: @px(13); }
 #accessibilityPreferenceLabel { color: #26364A; font-size: @px(13); font-weight: 650; }
-#accessibilityPreferenceHelp { color: #718198; font-size: @px(11); }
+#accessibilityPreferenceHelp { color: #65748A; font-size: @px(11); }
 #accessibilityRateValue {
     background: #F1F6FC;
     border-radius: @px(6);
@@ -1713,6 +1713,11 @@ QPushButton#accessibilityPreviewButton {
 }
 QPushButton#accessibilityPreviewButton:hover { background: #E6F0FF; }
 QPushButton#accessibilityPreviewButton:focus { border: @px(2) solid #2B6FD8; }
+QPushButton#accessibilityPreviewButton:disabled {
+    background: #F4F6F9;
+    border-color: #DCE3EC;
+    color: #8492A5;
+}
 QSlider#accessibilityRateSlider { min-height: @px(24); }
 QSlider#accessibilityRateSlider::groove:horizontal {
     height: @px(6);

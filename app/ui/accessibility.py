@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
+import base64
 import html
+import json
+import os
 import re
+import sys
 import weakref
 
 from shiboken6 import isValid as is_qt_object_valid
 
-from PySide6.QtCore import QEvent, QObject, QSettings, QSignalBlocker, QTimer, Qt, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QProcess,
+    QSettings,
+    QSignalBlocker,
+    QStandardPaths,
+    QTimer,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -41,6 +55,52 @@ TTS_VOICE_KEY = "accessibility/tts_voice"
 TTS_RATE_LEVEL_KEY = "accessibility/tts_rate_level"
 _DEFAULT_TTS_RATE_LEVEL = 7
 _MAX_SPEECH_LENGTH = 240
+_WINDOWS_SAPI_WORKER_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+try {
+    $voice = New-Object -ComObject SAPI.SpVoice
+    $voices = $voice.GetVoices()
+    if ($voices.Count -eq 0) { exit 3 }
+    $selected = $null
+    for ($i = 0; $i -lt $voices.Count; $i++) {
+        $candidate = $voices.Item($i)
+        try {
+            $language = $candidate.GetAttribute('Language')
+            foreach ($item in ($language -split ';')) {
+                $lcid = [Convert]::ToInt32($item, 16)
+                $culture = [Globalization.CultureInfo]::GetCultureInfo($lcid)
+                if ($culture.TwoLetterISOLanguageName -eq 'id') {
+                    $selected = $candidate
+                    break
+                }
+            }
+        } catch {}
+        if ($null -ne $selected) { break }
+    }
+    if ($null -ne $selected) { $voice.Voice = $selected }
+    while (($line = [Console]::In.ReadLine()) -ne $null) {
+        try {
+            $request = ConvertFrom-Json -InputObject $line
+            if ($request.quit) { break }
+            if ($request.stop) {
+                [void]$voice.Speak('', 2)
+                continue
+            }
+            if ($request.text) {
+                $voice.Rate = [int]$request.rate
+                $bytes = [Convert]::FromBase64String([string]$request.text)
+                $text = [Text.Encoding]::UTF8.GetString($bytes)
+                [void]$voice.Speak($text, 3)
+            }
+        } catch {
+            [Console]::Error.WriteLine($_.Exception.Message)
+        }
+    }
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+"""
 
 
 class AccessibilitySpeechController(QObject):
@@ -52,6 +112,9 @@ class AccessibilitySpeechController(QObject):
         self._settings = settings
         self._application = QApplication.instance()
         self._speech = None
+        self._windows_sapi_program = self._find_windows_sapi_host()
+        self._windows_speech_process = None
+        self._windows_speech_pending = None
         self._voices = []
         self._voice_keys = ()
         self._applied_voice_key = None
@@ -71,6 +134,7 @@ class AccessibilitySpeechController(QObject):
 
         if self._application is not None:
             self._application.installEventFilter(self)
+            self._application.aboutToQuit.connect(self._stop_windows_speech)
         if self._enabled:
             self._ensure_engine()
 
@@ -83,10 +147,38 @@ class AccessibilitySpeechController(QObject):
         return self._status_text
 
     @property
+    def can_speak(self) -> bool:
+        if self._speech is not None and self._voices:
+            try:
+                if self._speech.state() != QTextToSpeech.State.Error:
+                    return True
+            except Exception:
+                pass
+        return bool(self._windows_sapi_program)
+
+    @property
+    def uses_windows_sapi_fallback(self) -> bool:
+        return bool(self._windows_sapi_program and not self._voices)
+
+    @staticmethod
+    def _find_windows_sapi_host() -> str:
+        if sys.platform != "win32":
+            return ""
+        for executable in ("powershell.exe", "pwsh.exe"):
+            path = QStandardPaths.findExecutable(executable)
+            if path:
+                return path
+        windows_dir = os.environ.get("WINDIR", r"C:\Windows")
+        legacy_host = os.path.join(
+            windows_dir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        )
+        return legacy_host if os.path.isfile(legacy_host) else ""
+
+    @property
     def voice_options(self) -> list[tuple[str, str]]:
         if not self._voices:
             return []
-        options = [("auto", "Otomatis — Bahasa Indonesia jika tersedia")]
+        options = [("auto", "Otomatis: Bahasa Indonesia")]
         options.extend(
             (
                 self._voice_key(voice),
@@ -111,6 +203,7 @@ class AccessibilitySpeechController(QObject):
 
     def load_voice_options(self) -> None:
         self._ensure_engine()
+        self._refresh_status()
 
     def set_voice(self, voice_key: str) -> None:
         if voice_key != "auto" and not any(
@@ -129,20 +222,18 @@ class AccessibilitySpeechController(QObject):
         level = max(0, min(10, int(level)))
         self._settings.setValue(TTS_RATE_LEVEL_KEY, level)
         self._settings.sync()
-        if self._speech is not None:
+        if self._speech is not None and self._voices:
             rate = self._rate_for_level(level)
             self._speech.setRate(rate)
             self._applied_rate = rate
 
     def preview_voice(self) -> None:
         self._ensure_engine()
-        if self._speech is None or not self._voices:
+        if not self.can_speak:
             return
         try:
-            self._speech.setRate(self._rate_for_level(self.rate_level))
-            if self._speech.state() == QTextToSpeech.State.Speaking:
-                self._speech.stop()
-            self._speech.say("Halo. Ini contoh suara dan kecepatan baca yang dipilih.")
+            self._stop_active_speech()
+            self._speak_text("Halo. Ini contoh suara dan kecepatan baca yang dipilih.")
         except Exception:
             self._set_status("Pratinjau suara gagal. Periksa suara text-to-speech di sistem.")
 
@@ -155,7 +246,7 @@ class AccessibilitySpeechController(QObject):
         self._settings.sync()
         if enabled:
             self._ensure_engine()
-            if self._speech is None:
+            if not self.can_speak:
                 return
         else:
             self._hover_timer.stop()
@@ -165,15 +256,14 @@ class AccessibilitySpeechController(QObject):
             self._last_target_widget = None
             self._last_target_key = None
             self._restore_all_item_view_tracking()
-            if self._speech is not None:
-                self._speech.stop()
+            self._stop_active_speech()
+            self._stop_windows_speech()
             self._set_status("Pembacaan otomatis nonaktif.")
 
     def eventFilter(self, watched, event):
         if (
             not self._enabled
-            or self._speech is None
-            or not self._voices
+            or not self.can_speak
             or not isinstance(watched, QWidget)
         ):
             return False
@@ -211,7 +301,7 @@ class AccessibilitySpeechController(QObject):
         if self._speech is not None:
             return
         if QTextToSpeech is None:
-            self._set_status("Text-to-speech tidak tersedia pada instalasi ini.")
+            self._set_status(self._fallback_status_message() or "Text-to-speech tidak tersedia pada instalasi ini.")
             return
 
         try:
@@ -219,16 +309,44 @@ class AccessibilitySpeechController(QObject):
             preferred = ["sapi", "winrt", "speechd", "flite"]
             candidates = [name for name in preferred if name in engines]
             candidates.extend(name for name in engines if name not in candidates and name != "mock")
+            fallback_with_voices = None
+            fallback_without_voices = None
             for engine_name in candidates:
                 speech = QTextToSpeech(engine_name, self)
                 if speech.state() == QTextToSpeech.State.Error:
                     speech.deleteLater()
                     continue
-                self._speech = speech
-                break
+
+                try:
+                    voices = list(speech.availableVoices())
+                except Exception:
+                    voices = []
+                has_indonesian_voice = any(
+                    voice.locale().name().lower().startswith("id")
+                    for voice in voices
+                )
+                if has_indonesian_voice:
+                    self._speech = speech
+                    for unused in (fallback_with_voices, fallback_without_voices):
+                        if unused is not None:
+                            unused.deleteLater()
+                    break
+
+                if voices and fallback_with_voices is None:
+                    fallback_with_voices = speech
+                elif not voices and fallback_without_voices is None:
+                    fallback_without_voices = speech
+                else:
+                    speech.deleteLater()
 
             if self._speech is None:
-                self._set_status("Mesin suara sistem tidak tersedia.")
+                self._speech = fallback_with_voices or fallback_without_voices
+            for unused in (fallback_with_voices, fallback_without_voices):
+                if unused is not None and unused is not self._speech:
+                    unused.deleteLater()
+
+            if self._speech is None:
+                self._set_status(self._fallback_status_message() or "Mesin suara sistem tidak tersedia.")
                 return
 
             self._speech.stateChanged.connect(lambda _state: self._refresh_status())
@@ -238,10 +356,15 @@ class AccessibilitySpeechController(QObject):
             self._refresh_status()
         except Exception:
             self._speech = None
-            self._set_status("Mesin text-to-speech sistem tidak dapat dijalankan.")
+            self._set_status(
+                self._fallback_status_message()
+                or "Mesin text-to-speech sistem tidak dapat dijalankan."
+            )
 
     def _refresh_status(self) -> None:
         if self._speech is None:
+            if self._windows_sapi_program:
+                self._set_status(self._fallback_status_message())
             return
         if self._speech.state() == QTextToSpeech.State.Error:
             self._voices = []
@@ -250,13 +373,21 @@ class AccessibilitySpeechController(QObject):
             if self._voice_keys:
                 self._voice_keys = ()
                 self.voices_changed.emit()
-            self._set_status("Mesin TTS tidak siap. Periksa suara text-to-speech di sistem.")
+            self._set_status(
+                self._fallback_status_message()
+                or "Mesin TTS tidak siap. Periksa suara text-to-speech di sistem."
+            )
             return
 
         try:
-            voices = list(self._speech.availableVoices())
+            available_voices = list(self._speech.availableVoices())
         except Exception:
-            voices = []
+            available_voices = []
+        voices = [
+            voice
+            for voice in available_voices
+            if voice.locale().name().lower().startswith("id")
+        ]
 
         self._voices = voices
         voice_keys = tuple(self._voice_key(voice) for voice in voices)
@@ -266,10 +397,19 @@ class AccessibilitySpeechController(QObject):
         if not self._voices:
             self._applied_voice_key = None
             self._applied_rate = None
-            self._set_status(
-                "Mesin TTS ditemukan, tetapi suara sistem belum tersedia. "
-                "Tambahkan suara text-to-speech di pengaturan sistem."
-            )
+            if self._windows_sapi_program:
+                message = self._fallback_status_message()
+            elif available_voices:
+                message = (
+                    "Voice Bahasa Indonesia belum terpasang. Pasang voice Bahasa Indonesia "
+                    "di pengaturan suara sistem agar pembacaan memakai pelafalan Indonesia."
+                )
+            else:
+                message = (
+                    "Mesin TTS ditemukan, tetapi belum ada voice sistem. "
+                    "Tambahkan voice text-to-speech di pengaturan suara sistem."
+                )
+            self._set_status(message)
             return
 
         preferred_key = self.selected_voice_key
@@ -282,14 +422,7 @@ class AccessibilitySpeechController(QObject):
             self._settings.sync()
 
         if voice is None:
-            voice = next(
-                (
-                    voice
-                    for voice in self._voices
-                    if voice.locale().name().lower().startswith("id")
-                ),
-                self._voices[0],
-            )
+            voice = self._voices[0]
         voice_key = self._voice_key(voice)
         if voice_key != self._applied_voice_key:
             self._speech.setVoice(voice)
@@ -315,14 +448,153 @@ class AccessibilitySpeechController(QObject):
         self._status_text = message
         self.status_changed.emit(message)
 
+    def _fallback_status_message(self) -> str | None:
+        if not self._windows_sapi_program:
+            return None
+        return (
+            "Voice Bahasa Indonesia belum terdeteksi oleh aplikasi. Windows mencoba voice "
+            "Indonesia yang terpasang; jika tidak ada, voice sistem dipakai sementara dan "
+            "mungkin berlogat Inggris."
+        )
+
+    def _stop_windows_speech(self) -> None:
+        process = self._windows_speech_process
+        if process is None:
+            return
+        self._windows_speech_pending = None
+        if process.state() == QProcess.ProcessState.Running:
+            self._write_windows_request({"stop": True})
+            self._write_windows_request({"quit": True})
+            process.closeWriteChannel()
+            process.waitForFinished(500)
+        if process.state() != QProcess.ProcessState.NotRunning:
+            process.kill()
+            process.waitForFinished(250)
+        self._windows_speech_process = None
+        process.deleteLater()
+
+    def _stop_active_speech(self) -> None:
+        if self._speech is not None:
+            try:
+                if self._speech.state() == QTextToSpeech.State.Speaking:
+                    self._speech.stop()
+            except Exception:
+                pass
+        process = self._windows_speech_process
+        if process is not None and process.state() == QProcess.ProcessState.Running:
+            self._write_windows_request({"stop": True})
+        self._windows_speech_pending = None
+
+    def _speak_with_windows_sapi(self, text: str) -> None:
+        if not self._windows_sapi_program:
+            self._set_status("Voice Bahasa Indonesia belum tersedia di mesin TTS ini.")
+            return
+
+        process = self._ensure_windows_speech_process()
+        if process is None:
+            return
+        rate = max(-10, min(0, round((self.rate_level - 10) / 2)))
+        payload = {
+            "text": base64.b64encode(text.encode("utf-8")).decode("ascii"),
+            "rate": rate,
+        }
+        if process.state() == QProcess.ProcessState.Running:
+            self._write_windows_request(payload)
+        else:
+            self._windows_speech_pending = payload
+
+    def _ensure_windows_speech_process(self) -> QProcess | None:
+        process = self._windows_speech_process
+        if process is not None and process.state() != QProcess.ProcessState.NotRunning:
+            return process
+        if not self._windows_sapi_program:
+            return None
+
+        process = QProcess(self)
+        process.setProgram(self._windows_sapi_program)
+        process.setArguments(
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                _WINDOWS_SAPI_WORKER_SCRIPT,
+            ]
+        )
+        process.started.connect(self._send_pending_windows_speech)
+        process.readyReadStandardError.connect(
+            lambda running_process=process: self._read_windows_speech_error(
+                running_process
+            )
+        )
+        process.finished.connect(
+            lambda exit_code, _status, running_process=process: self._windows_speech_finished(
+                running_process, exit_code
+            )
+        )
+        process.errorOccurred.connect(
+            lambda _error, running_process=process: self._windows_speech_error(
+                running_process
+            )
+        )
+        self._windows_speech_process = process
+        process.start()
+        return process
+
+    def _write_windows_request(self, request: dict) -> None:
+        process = self._windows_speech_process
+        if process is None or process.state() != QProcess.ProcessState.Running:
+            return
+        line = json.dumps(request, separators=(",", ":")) + "\n"
+        process.write(line.encode("ascii"))
+
+    def _send_pending_windows_speech(self) -> None:
+        payload = self._windows_speech_pending
+        self._windows_speech_pending = None
+        if payload is not None:
+            self._write_windows_request(payload)
+
+    def _read_windows_speech_error(self, process: QProcess) -> None:
+        if process is not self._windows_speech_process:
+            return
+        output = (
+            bytes(process.readAllStandardError())
+            .decode("utf-8", errors="replace")
+            .strip()
+        )
+        if output:
+            self._set_status(
+                "Voice Windows gagal diputar. Periksa pengaturan suara sistem."
+            )
+
+    def _windows_speech_finished(self, process: QProcess, exit_code: int) -> None:
+        if process is not self._windows_speech_process:
+            process.deleteLater()
+            return
+        self._windows_speech_process = None
+        self._windows_speech_pending = None
+        process.deleteLater()
+        if exit_code != 0:
+            self._set_status("Voice Windows gagal diputar. Periksa pengaturan suara sistem.")
+
+    def _windows_speech_error(self, process: QProcess) -> None:
+        if process is not self._windows_speech_process:
+            return
+        self._windows_speech_process = None
+        self._windows_speech_pending = None
+        self._set_status(
+            "Voice Windows tidak dapat dijalankan. Periksa pengaturan suara sistem."
+        )
+        process.deleteLater()
+
     def _queue_speech(self, widget: QWidget, text: str) -> None:
-        if self._speech is None or not self._voices:
+        if not self.can_speak:
             return
         key = (id(widget), text)
         if key == self._pending_key or key == self._last_target_key:
             return
-        if self._speech.state() == QTextToSpeech.State.Speaking:
-            self._speech.stop()
+        self._stop_active_speech()
         self._pending_widget = weakref.ref(widget)
         self._pending_text = text
         self._pending_key = key
@@ -352,12 +624,11 @@ class AccessibilitySpeechController(QObject):
             text = text[:_MAX_SPEECH_LENGTH].rsplit(" ", 1)[0] + "…"
 
         key = (id(item_view), index.row(), index.column(), text)
-        if self._speech is None or not self._voices:
+        if not self.can_speak:
             return
         if key == self._pending_key or key == self._last_target_key:
             return
-        if self._speech.state() == QTextToSpeech.State.Speaking:
-            self._speech.stop()
+        self._stop_active_speech()
         self._pending_widget = weakref.ref(item_view)
         self._pending_text = text
         self._pending_key = key
@@ -376,8 +647,7 @@ class AccessibilitySpeechController(QObject):
         if last_target_widget is item_view:
             self._last_target_widget = None
             self._last_target_key = None
-            if self._speech is not None:
-                self._speech.stop()
+            self._stop_active_speech()
 
     @staticmethod
     def _item_view_for(widget: QWidget) -> QAbstractItemView | None:
@@ -430,16 +700,27 @@ class AccessibilitySpeechController(QObject):
             or not is_qt_object_valid(widget)
             or not widget.isVisible()
             or not text
-            or self._speech is None
-            or not self._voices
+            or not self.can_speak
         ):
             return
         try:
             self._last_target_widget = weakref.ref(widget)
             self._last_target_key = key
-            self._speech.say(text)
+            self._speak_text(text)
         except Exception:
             self._set_status("Pembacaan TTS gagal. Periksa suara text-to-speech di sistem.")
+
+    def _speak_text(self, text: str) -> None:
+        if self._speech is not None and self._voices:
+            self._speech.setRate(self._rate_for_level(self.rate_level))
+            self._speech.say(text)
+        elif self._windows_sapi_program:
+            self._speak_with_windows_sapi(text)
+        elif self._speech is not None:
+            self._speech.setRate(self._rate_for_level(self.rate_level))
+            self._speech.say(text)
+        else:
+            self._set_status("Text-to-speech tidak tersedia pada instalasi ini.")
 
     def _speech_text(self, widget: QWidget) -> str:
         if not widget.isVisible() or not widget.isEnabled():
@@ -537,7 +818,7 @@ class AccessibilitySettingsPage(QWidget):
         self.toggle_row.addWidget(self.toggle_state, 0, Qt.AlignRight | Qt.AlignVCenter)
         self.card_layout.addLayout(self.toggle_row)
 
-        self.voice_label = QLabel("Suara pembacaan")
+        self.voice_label = QLabel("Suara Bahasa Indonesia")
         self.voice_label.setObjectName("accessibilityPreferenceLabel")
         self.card_layout.addWidget(self.voice_label)
 
@@ -561,7 +842,8 @@ class AccessibilitySettingsPage(QWidget):
         self.card_layout.addLayout(self.voice_row)
 
         self.voice_help = QLabel(
-            "Pilihan suara mengikuti paket text-to-speech yang terpasang di Windows."
+            "Voice Indonesia diprioritaskan. Jika belum terpasang, Windows memakai voice "
+            "lokal lain sementara, yang mungkin berlogat Inggris."
         )
         self.voice_help.setObjectName("accessibilityPreferenceHelp")
         self.voice_help.setWordWrap(True)
@@ -628,9 +910,16 @@ class AccessibilitySettingsPage(QWidget):
             index = self.voice_selector.findData(selected_key)
             self.voice_selector.setCurrentIndex(index if index >= 0 else 0)
             self.voice_selector.setEnabled(True)
+            self.preview_button.setEnabled(self.speech_controller.can_speak)
         else:
-            self.voice_selector.addItem("Suara sistem belum tersedia", "")
+            fallback_label = (
+                "Voice Windows dipakai otomatis sementara"
+                if self.speech_controller.uses_windows_sapi_fallback
+                else "Voice Bahasa Indonesia belum tersedia"
+            )
+            self.voice_selector.addItem(fallback_label, "")
             self.voice_selector.setEnabled(False)
+            self.preview_button.setEnabled(self.speech_controller.can_speak)
         del blocker
 
     def _on_voice_changed(self, index: int) -> None:
