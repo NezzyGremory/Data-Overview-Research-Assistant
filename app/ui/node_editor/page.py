@@ -19,12 +19,14 @@ from pathlib import Path
 import pandas as pd
 
 from PySide6.QtCore import (
-    QMimeData, QObject, QPointF, QRectF, QRunnable, QStandardPaths, QThread,
+    QMimeData, QObject, QPointF, QRectF, QRunnable, QSize, QStandardPaths, QThread,
     QThreadPool, QTimer, Qt, Signal, Slot,
 )
-from PySide6.QtGui import QBrush, QColor, QDrag, QPainter, QPainterPath, QPen, QPolygonF, QTextCursor
+from PySide6.QtGui import (
+    QBrush, QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTextCursor,
+)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGraphicsEllipseItem,
+    QAbstractItemView, QBoxLayout, QComboBox, QMenu, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGraphicsEllipseItem,
     QGraphicsItem, QGraphicsPathItem, QGraphicsPolygonItem, QGraphicsRectItem, QGraphicsScene, QGraphicsTextItem,
     QGraphicsView, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSplitter,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QSpinBox, QCheckBox, QScrollArea, QProgressBar,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ml.graph import GraphEngine, GraphError
+from app.ui.notebook_cells import FlowLayout
 from app.ml.graph.exporter import (
     export_jupyter_notebook, export_model_pkl, export_python_script, export_runs_csv,
 )
@@ -40,6 +43,58 @@ from app.ml.graph.project import GraphHistoryStack, compute_dataframe_hash
 
 
 PORT_COLORS = {"table": "#0071C2", "estimator": "#8B5CF6", "model": "#098E00", "metrics": "#E09A00"}
+CATEGORY_COLORS = {
+    "Data": "#2F6DB5",
+    "Preprocessing": "#0B7A6E",
+    "Data Tidak Seimbang": "#0B7A6E",
+    "Transformer": "#7A5BC7",
+    "Classification": "#B85F0B",
+    "Regression": "#B4472B",
+    "Clustering": "#B5497F",
+    "Anomaly Detection": "#9A4D4D",
+    "Model": "#B85F0B",
+    "Ensemble": "#8A6D1F",
+    "Forecasting": "#46721F",
+    "Validation": "#2F6F91",
+    "Validasi": "#2F6F91",
+    "Tuning": "#2F6F91",
+    "Evaluation": "#5B6C80",
+    "Evaluasi": "#5B6C80",
+}
+DEFAULT_CATEGORY_COLOR = "#5B6C80"
+
+
+def category_color(category):
+    return QColor(CATEGORY_COLORS.get(category, DEFAULT_CATEGORY_COLOR))
+
+
+class PortItem(QGraphicsRectItem):
+    """Small rounded square port on the edge of an operator, enlarged on hover."""
+
+    def __init__(self, color, parent):
+        super().__init__(-6, -6, 12, 12, parent)
+        self._color = QColor(color)
+        self._hover = False
+        self.setAcceptHoverEvents(True)
+
+    def hoverEnterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().hoverEnterEvent(event)
+
+    def hoverLeaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().hoverLeaveEvent(event)
+
+    def paint(self, painter, option, widget=None):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor("#26303C") if self._hover else QColor("white"), 2))
+        painter.setBrush(self._color)
+        grow = 1.5 if self._hover else 0
+        painter.drawRoundedRect(QRectF(-5 - grow, -5 - grow, 10 + 2 * grow, 10 + 2 * grow), 3, 3)
+        painter.restore()
 RESULT_PREVIEW_ROWS = 200
 RESULT_PREVIEW_COLUMNS = 50
 PACKAGE_DISTRIBUTIONS = {
@@ -189,6 +244,7 @@ def _read_graph_record(stream):
 class GraphNodeItem(QGraphicsRectItem):
     W, H = 212, 118
     SOURCE_HEIGHT = 150
+    HEADER = 32
 
     def __init__(self, page, node, x, y):
         self.is_dataset_source = node.spec_id == "load_dataset"
@@ -199,31 +255,26 @@ class GraphNodeItem(QGraphicsRectItem):
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemSendsGeometryChanges)
         self.setCursor(Qt.OpenHandCursor)
         self.setBrush(QColor("white"))
-        self.setPen(QColor("#B7D5F3"))
+        self.setPen(QPen(QColor("#8C97A6"), 1))
         self.setZValue(1)
+        self._status_color = QColor("#9AA5B4")
         self.title = QGraphicsTextItem(page.engine.specs[node.spec_id].name, self)
-        self.title.setDefaultTextColor("#172033")
+        self.title.setDefaultTextColor("#FFFFFF")
         title_font = self.title.font()
         title_font.setBold(True)
         title_font.setPointSize(9)
         self.title.setFont(title_font)
-        self.title.setPos(12, 8)
+        self.title.setPos(10, 5)
         self.title.setTextWidth(self.W - 24)
         self.title.setAcceptedMouseButtons(Qt.NoButton)
         self.port_items = {}
         spec = page.engine.specs[node.spec_id]
-        self._accent = (
-            QColor(PORT_COLORS.get(spec.outputs[0].type, "#0878D1"))
-            if spec.outputs
-            else QColor("#0878D1")
-        )
+        self._accent = category_color(spec.category)
         for side, ports, xx in (("in", spec.inputs, 0), ("out", spec.outputs, self.W)):
             for index, port in enumerate(ports):
                 yy = 44 + index * 23
-                dot = QGraphicsEllipseItem(-5, -5, 10, 10, self)
+                dot = PortItem(PORT_COLORS.get(port.type, "#75849A"), self)
                 dot.setPos(xx, yy)
-                dot.setBrush(QColor(PORT_COLORS.get(port.type, "#75849A")))
-                dot.setPen(QColor("white"))
                 dot.setData(0, (self.node_id, side, port.name))
                 dot.setToolTip(f"{port.name} ({port.type}) - seret ke port yang sesuai")
                 dot.setCursor(Qt.CrossCursor)
@@ -237,8 +288,8 @@ class GraphNodeItem(QGraphicsRectItem):
                 text.setAcceptedMouseButtons(Qt.NoButton)
         self.status = QGraphicsTextItem(node.status, self)
         self.status.setDefaultTextColor("#75849A")
-        self.status.setPos(12, self.node_height - 25)
-        self.status.setTextWidth(self.W - 24)
+        self.status.setPos(22, self.node_height - 25)
+        self.status.setTextWidth(self.W - 34)
         self.status.setAcceptedMouseButtons(Qt.NoButton)
         if self.is_dataset_source:
             self.dataset_action_rect = QRectF(12, 84, self.W - 24, 26)
@@ -249,14 +300,20 @@ class GraphNodeItem(QGraphicsRectItem):
     def paint(self, painter, option, widget=None):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(self.pen())
+        body = QPainterPath()
+        body.addRoundedRect(self.rect(), 7, 7)
+        painter.setPen(Qt.NoPen)
         painter.setBrush(self.brush())
-        painter.drawRoundedRect(self.rect(), 9, 9)
-        painter.setPen(QPen(QColor("#EAF1F9"), 1))
-        painter.drawLine(QPointF(10, 34), QPointF(self.W - 10, 34))
-        painter.setPen(QPen(Qt.NoPen))
-        painter.setBrush(self._accent)
-        painter.drawRoundedRect(QRectF(1, 10, 3, 18), 1.5, 1.5)
+        painter.drawPath(body)
+        band = QPainterPath()
+        band.addRect(QRectF(0, 0, self.W, self.HEADER))
+        painter.fillPath(body.intersected(band), self._accent)
+        painter.setPen(self.pen())
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(self.rect(), 7, 7)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self._status_color)
+        painter.drawEllipse(QPointF(13, self.node_height - 15), 3.5, 3.5)
         if self.is_dataset_source:
             task_rect = QRectF(12, 58, self.W - 24, 19)
             painter.setPen(Qt.NoPen)
@@ -309,15 +366,17 @@ class GraphNodeItem(QGraphicsRectItem):
             self.page.update_node_cables(self.node_id)
             self.page.engine.nodes[self.node_id].position = (self.pos().x(), self.pos().y())
         elif change == QGraphicsItem.ItemSelectedHasChanged:
-            self.setPen(QPen(QColor("#0878D1" if value else "#B7D5F3"), 2 if value else 1))
+            self.setPen(QPen(QColor("#0D99FF" if value else "#8C97A6"), 2.5 if value else 1))
         return result
 
     def set_status(self, text):
         self.status.setPlainText(text)
         color = {"berjalan": "#0D99FF", "selesai": "#098E00", "error": "#E00000"}.get(text, "#75849A")
         self.status.setDefaultTextColor(color)
-        border = color if text in {"berjalan", "error"} else "#B7D5F3"
+        self._status_color = QColor(color if text in {"berjalan", "selesai", "error"} else "#9AA5B4")
+        border = color if text in {"berjalan", "error"} else "#8C97A6"
         self.setPen(QPen(QColor(border), 2 if text == "berjalan" else 1))
+        self.update()
 
 
 class ForecastMetricsChart(QWidget):
@@ -410,7 +469,7 @@ class GraphView(QGraphicsView):
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.setCacheMode(QGraphicsView.CacheBackground)
         self.setDragMode(QGraphicsView.RubberBandDrag)
-        self.setBackgroundBrush(QColor("#F1F7FF"))
+        self.setBackgroundBrush(QColor("#F6F7F9"))
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
@@ -472,16 +531,19 @@ class GraphView(QGraphicsView):
         grid = 32
         left = int(rect.left()) - (int(rect.left()) % grid)
         top = int(rect.top()) - (int(rect.top()) % grid)
-        painter.save()
-        painter.setPen(QPen(QColor("#E3ECF7"), 1))
+        dots = QPolygonF()
         x = left
         while x < rect.right():
-            painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+            y = top
+            while y < rect.bottom():
+                dots.append(QPointF(x, y))
+                y += grid
             x += grid
-        y = top
-        while y < rect.bottom():
-            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
-            y += grid
+        painter.save()
+        pen = QPen(QColor("#C9D0D9"), 2.2)
+        pen.setCapStyle(Qt.RoundCap)
+        painter.setPen(pen)
+        painter.drawPoints(dots)
         painter.restore()
 
     def _port_at(self, position):
@@ -1105,70 +1167,139 @@ class NodeEditorPage(QWidget):
         scroll.setWidget(content)
         root = QVBoxLayout(content)
         self._root_layout = root
-        root.setContentsMargins(22, 18, 22, 16)
+        root.setContentsMargins(22, 14, 22, 14)
+        root.setSpacing(8)
         title = QLabel("Node Editor")
         title.setObjectName("pageTitle")
         subtitle = QLabel("Pilih dataset workspace atau dataset khusus graf. Hubungkan port dengan garis, lalu geser kanvas memakai tombol tengah atau tahan Space sambil menyeret.")
         subtitle.setObjectName("pageSubtitle")
         subtitle.setWordWrap(True)
+        self.page_subtitle = subtitle
         root.addWidget(title)
         root.addWidget(subtitle)
-        toolbar = QGridLayout()
-        toolbar.setContentsMargins(0, 0, 0, 0)
-        toolbar.setHorizontalSpacing(8)
-        toolbar.setVerticalSpacing(6)
-        self._main_toolbar_layout = toolbar
-        self.run_button = QPushButton("Jalankan")
-        self.run_button.setObjectName("primaryButton")
+
+        def tool(button, name="nodeToolButton"):
+            button.setObjectName(name)
+            button.setCursor(Qt.PointingHandCursor)
+            return button
+
+        def separator():
+            line = QFrame()
+            line.setObjectName("nodeToolbarSeparator")
+            line.setFixedSize(1, 22)
+            return line
+
+        self.run_button = tool(QPushButton("Jalankan"), "nodeRunButton")
         self.run_button.clicked.connect(self.run_graph)
-        self.run_to_button = QPushButton("Jalankan s.d. Node")
-        self.run_to_button.setObjectName("secondaryButton")
+        self.run_to_button = tool(QPushButton("Jalankan s.d. Node"))
         self.run_to_button.setToolTip("Jalankan hanya node terpilih beserta seluruh input di hulunya.")
         self.run_to_button.setEnabled(False)
         self.run_to_button.clicked.connect(self.run_to_selected_node)
-        self.stop_button = QPushButton("Stop")
-        self.stop_button.setObjectName("secondaryButton")
+        self.stop_button = tool(QPushButton("Stop"))
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.cancel_run)
-        self.validate_button = QPushButton("Validasi")
-        self.validate_button.setObjectName("secondaryButton")
+        self.validate_button = tool(QPushButton("Validasi"))
         self.validate_button.clicked.connect(lambda: self.validate_graph(show_tab=True))
         self.validation_status = QLabel("Belum divalidasi")
         self.validation_status.setObjectName("nodeEditorRunStatus")
-        self.delete_button = QPushButton("Hapus Node")
-        self.delete_button.setObjectName("secondaryButton")
+        self.validation_status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.undo_button = tool(QPushButton("Undo"))
+        self.undo_button.setEnabled(False)
+        self.undo_button.clicked.connect(self.undo_graph)
+        self.redo_button = tool(QPushButton("Redo"))
+        self.redo_button.setEnabled(False)
+        self.redo_button.clicked.connect(self.redo_graph)
+        self.delete_button = tool(QPushButton("Hapus Node"))
         self.delete_button.setEnabled(False)
         self.delete_button.clicked.connect(self.delete_selected_nodes)
-        self.duplicate_button = QPushButton("Duplikat")
-        self.duplicate_button.setObjectName("secondaryButton")
+        self.duplicate_button = tool(QPushButton("Duplikat"))
         self.duplicate_button.setEnabled(False)
         self.duplicate_button.clicked.connect(self.duplicate_selected_nodes)
-        self.fit_button = QPushButton("Sesuaikan Tampilan")
-        self.fit_button.setObjectName("secondaryButton")
+        self.fit_button = tool(QPushButton("Sesuaikan Tampilan"))
         self.fit_button.clicked.connect(self.fit_graph)
-        self.dataset_status = QLabel("Dataset belum dimuat")
-        self.dataset_status.setObjectName("nodeEditorDatasetStatus")
-        self.dataset_status.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.dataset_status.setMinimumWidth(0)
-        self.dataset_status.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self._main_toolbar_widgets = [
-            self.run_button,
-            self.run_to_button,
-            self.stop_button,
-            self.validate_button,
-            self.validation_status,
-            self.delete_button,
-            self.duplicate_button,
-            self.fit_button,
-        ]
-        self._populate_responsive_toolbar(
-            toolbar, self._main_toolbar_widgets, len(self._main_toolbar_widgets)
-        )
-        root.addLayout(toolbar)
+        self.save_button = tool(QPushButton("Simpan Graf"))
+        self.save_button.clicked.connect(self.save_graph)
+        self.load_button = tool(QPushButton("Muat Graf"))
+        self.load_button.clicked.connect(self.load_graph)
+        self.template_combo = QComboBox()
+        self.template_combo.addItems(["Pilih template alur kerja…", "Klasifikasi cepat", "Regresi cepat", "Ensemble klasifikasi", "Imbalanced klasifikasi", "Forecasting cepat"])
+        self.template_combo.activated.connect(self.load_template)
+        self.template_combo.setObjectName("nodeEditorTemplateCombo")
+        self.template_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.template_combo.setMinimumContentsLength(18)
+        self.template_combo.setMinimumWidth(220)
+        self.template_combo.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.template_combo.setToolTip("Pilih alur siap pakai untuk task yang terdeteksi. Setiap template dapat disunting setelah dimuat.")
+        self.export_python_button = tool(QPushButton("Ekspor Python"))
+        self.export_python_button.clicked.connect(self.export_python)
+        self.export_notebook_button = tool(QPushButton("Notebook"))
+        self.export_notebook_button.clicked.connect(self.export_notebook)
+        self.export_model_button = tool(QPushButton("Model .pkl"))
+        self.export_model_button.clicked.connect(self.export_model)
+        self.save_snippet_button = tool(QPushButton("Simpan Potongan"))
+        self.save_snippet_button.setToolTip("Simpan node terpilih sebagai potongan alur yang bisa dipakai ulang.")
+        self.save_snippet_button.clicked.connect(self.save_selected_snippet)
+        self.insert_snippet_button = tool(QPushButton("Sisipkan Potongan"))
+        self.insert_snippet_button.setToolTip("Sisipkan potongan alur yang pernah disimpan ke kanvas.")
+        self.insert_snippet_button.clicked.connect(self.insert_graph_snippet)
+        self.palette_toggle = tool(QPushButton("Palet"))
+        self.palette_toggle.setCheckable(True)
+        self.palette_toggle.setChecked(True)
+        self.palette_toggle.setToolTip("Tampilkan atau sembunyikan panel Palet Node.")
+        self.palette_toggle.toggled.connect(lambda on: self._set_panel_visible(self._palette_panel, on))
+        self.parameter_toggle = tool(QPushButton("Parameter"))
+        self.parameter_toggle.setCheckable(True)
+        self.parameter_toggle.setChecked(True)
+        self.parameter_toggle.setToolTip("Tampilkan atau sembunyikan panel Parameter.")
+        self.parameter_toggle.toggled.connect(lambda on: self._set_panel_visible(self._parameter_panel, on))
 
-        dataset_context = QHBoxLayout()
-        dataset_context.setContentsMargins(0, 0, 0, 0)
+        self.more_button = tool(QPushButton("Lainnya"))
+        self.more_button.setToolTip("Ekspor dan potongan alur.")
+        more_menu = QMenu(self.more_button)
+        for label, handler in (
+            ("Ekspor Python", self.export_python),
+            ("Ekspor Notebook", self.export_notebook),
+            ("Ekspor Model .pkl", self.export_model),
+            ("Simpan pilihan sebagai potongan", self.save_selected_snippet),
+            ("Sisipkan potongan", self.insert_graph_snippet),
+        ):
+            more_menu.addAction(label, handler)
+        self.more_button.setMenu(more_menu)
+        self.more_button.hide()
+
+        self.toolbar_frame = QFrame()
+        self.toolbar_frame.setObjectName("nodeToolbar")
+        toolbar = FlowLayout(self.toolbar_frame, spacing=6)
+        toolbar.setContentsMargins(8, 6, 8, 6)
+        self._toolbar_layout = toolbar
+        export_separator = separator()
+        # Widgets that fold into the "Lainnya" menu when the page gets narrow.
+        self._secondary_tools = [
+            self.export_python_button, self.export_notebook_button, self.export_model_button,
+            self.save_snippet_button, self.insert_snippet_button, export_separator,
+        ]
+        for widget in (
+            self.run_button, self.run_to_button, self.stop_button, separator(),
+            self.validate_button, separator(),
+            self.undo_button, self.redo_button, separator(),
+            self.delete_button, self.duplicate_button, self.fit_button, separator(),
+            self.save_button, self.load_button, self.template_combo, separator(),
+            self.export_python_button, self.export_notebook_button, self.export_model_button,
+            self.save_snippet_button, self.insert_snippet_button, export_separator,
+            self.more_button, self.palette_toggle, self.parameter_toggle,
+        ):
+            toolbar.addWidget(widget)
+        root.addWidget(self.toolbar_frame)
+
+        self.context_frame = QFrame()
+        self.context_frame.setObjectName("nodeContextBar")
+        dataset_context = QBoxLayout(QBoxLayout.LeftToRight, self.context_frame)
+        self._context_layout = dataset_context
+        dataset_context.setContentsMargins(10, 5, 10, 5)
         dataset_context.setSpacing(10)
+        context_label = QLabel("Dataset")
+        context_label.setObjectName("nodeEditorSectionTitle")
+        dataset_context.addWidget(context_label, 0)
         self.dataset_scope_combo = QComboBox()
         self.dataset_scope_combo.setObjectName("nodeEditorDatasetScope")
         self.dataset_scope_combo.addItem("Dataset khusus graf", "graph")
@@ -1178,82 +1309,18 @@ class NodeEditorPage(QWidget):
         )
         self.dataset_scope_combo.currentIndexChanged.connect(self._on_dataset_scope_changed)
         dataset_context.addWidget(self.dataset_scope_combo, 0)
+        self.dataset_status = QLabel("Dataset belum dimuat")
+        self.dataset_status.setObjectName("nodeEditorDatasetStatus")
+        self.dataset_status.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.dataset_status.setMinimumWidth(0)
+        self.dataset_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         dataset_context.addWidget(self.dataset_status, 1)
         self.dataset_task_status = QLabel("Task belum terdeteksi")
         self.dataset_task_status.setObjectName("nodeEditorTaskStatus")
         self.dataset_task_status.setAlignment(Qt.AlignCenter)
         dataset_context.addWidget(self.dataset_task_status, 0)
-        root.addLayout(dataset_context)
-
-        file_toolbar = QGridLayout()
-        file_toolbar.setContentsMargins(0, 0, 0, 0)
-        file_toolbar.setHorizontalSpacing(8)
-        file_toolbar.setVerticalSpacing(6)
-        self._file_toolbar_layout = file_toolbar
-        self.save_button = QPushButton("Simpan Graf")
-        self.save_button.setObjectName("secondaryButton")
-        self.save_button.clicked.connect(self.save_graph)
-        self.load_button = QPushButton("Muat Graf")
-        self.load_button.setObjectName("secondaryButton")
-        self.load_button.clicked.connect(self.load_graph)
-        self.undo_button = QPushButton("Undo")
-        self.undo_button.setObjectName("secondaryButton")
-        self.undo_button.setEnabled(False)
-        self.undo_button.clicked.connect(self.undo_graph)
-        self.redo_button = QPushButton("Redo")
-        self.redo_button.setObjectName("secondaryButton")
-        self.redo_button.setEnabled(False)
-        self.redo_button.clicked.connect(self.redo_graph)
-        self.template_combo = QComboBox()
-        self.template_combo.addItems(["Pilih template alur kerja…", "Klasifikasi cepat", "Regresi cepat", "Ensemble klasifikasi", "Imbalanced klasifikasi", "Forecasting cepat"])
-        self.template_combo.activated.connect(self.load_template)
-        self.template_combo.setObjectName("nodeEditorTemplateCombo")
-        self.template_combo.setMinimumWidth(220)
-        self.template_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.template_combo.setMinimumContentsLength(25)
-        self.template_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.template_combo.setToolTip("Pilih alur siap pakai untuk task yang terdeteksi. Setiap template dapat disunting setelah dimuat.")
-        self.export_python_button = QPushButton("Ekspor Python")
-        self.export_python_button.setObjectName("secondaryButton")
-        self.export_python_button.clicked.connect(self.export_python)
-        self.export_notebook_button = QPushButton("Notebook")
-        self.export_notebook_button.setObjectName("secondaryButton")
-        self.export_notebook_button.clicked.connect(self.export_notebook)
-        self.export_model_button = QPushButton("Model .pkl")
-        self.export_model_button.setObjectName("secondaryButton")
-        self.export_model_button.clicked.connect(self.export_model)
-        self.graph_state_label = QLabel("Graf belum disimpan")
-        self.graph_state_label.setObjectName("nodeEditorRunStatus")
-        self._file_toolbar_widgets = [
-            self.save_button,
-            self.load_button,
-            self.undo_button,
-            self.redo_button,
-            self.template_combo,
-            self.export_python_button,
-            self.export_notebook_button,
-            self.export_model_button,
-            self.graph_state_label,
-        ]
-        self._populate_responsive_toolbar(
-            file_toolbar, self._file_toolbar_widgets, len(self._file_toolbar_widgets)
-        )
-        root.addLayout(file_toolbar)
-
-        snippet_toolbar = QHBoxLayout()
-        snippet_label = QLabel("Potongan alur")
-        snippet_label.setObjectName("nodeEditorRunStatus")
-        snippet_toolbar.addWidget(snippet_label)
-        self.save_snippet_button = QPushButton("Simpan pilihan sebagai potongan")
-        self.save_snippet_button.setObjectName("secondaryButton")
-        self.save_snippet_button.clicked.connect(self.save_selected_snippet)
-        snippet_toolbar.addWidget(self.save_snippet_button)
-        self.insert_snippet_button = QPushButton("Sisipkan potongan")
-        self.insert_snippet_button.setObjectName("secondaryButton")
-        self.insert_snippet_button.clicked.connect(self.insert_graph_snippet)
-        snippet_toolbar.addWidget(self.insert_snippet_button)
-        snippet_toolbar.addStretch(1)
-        root.addLayout(snippet_toolbar)
+        dataset_context.addWidget(self.validation_status, 0)
+        root.addWidget(self.context_frame)
 
         run_progress = QHBoxLayout()
         self.run_spinner = QLabel("|")
@@ -1271,7 +1338,8 @@ class NodeEditorPage(QWidget):
         run_progress.addWidget(self.run_progress_bar, 1)
         self.run_status = QLabel("")
         self.run_status.setObjectName("nodeEditorRunStatus")
-        self.run_status.setMinimumWidth(230)
+        self.run_status.setMinimumWidth(0)
+        self.run_status.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.run_status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.run_status.hide()
         run_progress.addWidget(self.run_status)
@@ -1306,6 +1374,27 @@ class NodeEditorPage(QWidget):
         self.view.setFrameShape(QFrame.NoFrame)
         self.view.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.view.setToolTip("Geser dengan tombol tengah atau tahan Space sambil menyeret. Ctrl + roda mouse untuk zoom.")
+        canvas_panel = QFrame()
+        canvas_panel.setObjectName("nodePanel")
+        canvas_panel_layout = QVBoxLayout(canvas_panel)
+        canvas_panel_layout.setContentsMargins(0, 0, 0, 0)
+        canvas_panel_layout.setSpacing(0)
+        canvas_header = QFrame()
+        canvas_header.setObjectName("nodePanelHeaderBar")
+        canvas_header_layout = QHBoxLayout(canvas_header)
+        canvas_header_layout.setContentsMargins(12, 0, 12, 0)
+        canvas_header_layout.setSpacing(10)
+        canvas_title = QLabel("Proses")
+        canvas_title.setObjectName("nodePanelHeaderText")
+        canvas_header_layout.addWidget(canvas_title)
+        canvas_header_layout.addStretch(1)
+        self.graph_state_label = QLabel("Graf belum disimpan")
+        self.graph_state_label.setObjectName("nodeEditorRunStatus")
+        self.graph_state_label.setMinimumWidth(0)
+        self.graph_state_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.graph_state_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        canvas_header_layout.addWidget(self.graph_state_label, 1)
+        canvas_panel_layout.addWidget(canvas_header)
         self.canvas = QFrame()
         self.canvas.setObjectName("nodeEditorCanvas")
         canvas_layout = QGridLayout(self.canvas)
@@ -1331,7 +1420,8 @@ class NodeEditorPage(QWidget):
         zoom_in.clicked.connect(lambda: self.view.zoom_by(GraphView.ZOOM_STEP))
         zoom_layout.addWidget(zoom_in)
         canvas_layout.addWidget(zoom_controls, 0, 0, Qt.AlignTop | Qt.AlignRight)
-        self.splitter.addWidget(self.canvas)
+        canvas_panel_layout.addWidget(self.canvas, 1)
+        self.splitter.addWidget(canvas_panel)
         self.splitter.addWidget(self._build_parameters())
         self.splitter.setCollapsible(0, True)
         self.splitter.setCollapsible(2, True)
@@ -1345,10 +1435,10 @@ class NodeEditorPage(QWidget):
         self.workspace_splitter.setObjectName("nodeEditorWorkspaceSplitter")
         self.workspace_splitter.addWidget(self.splitter)
         self.results_panel = QFrame()
-        self.results_panel.setObjectName("contentCard")
-        self.results_panel.setMinimumHeight(280)
+        self.results_panel.setObjectName("nodePanel")
+        self.results_panel.setMinimumHeight(220)
         results_layout = QVBoxLayout(self.results_panel)
-        results_layout.setContentsMargins(8, 6, 8, 8)
+        results_layout.setContentsMargins(0, 0, 0, 0)
         self.results = QTableWidget(0, 0)
         self.results.setObjectName("nodeEditorTable")
         self.results.setAlternatingRowColors(True)
@@ -1363,7 +1453,12 @@ class NodeEditorPage(QWidget):
         preview_layout.addWidget(self.preview_node_combo)
         preview_layout.addWidget(self.results, 1)
         self.result_tabs = QTabWidget()
-        self.result_tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.result_tabs.setObjectName("nodeTabs")
+        self.result_tabs.setDocumentMode(True)
+        self.result_tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.result_tabs.setUsesScrollButtons(True)
+        self.result_tabs.tabBar().setElideMode(Qt.ElideRight)
+        self.result_tabs.tabBar().setExpanding(False)
         self.result_tabs.addTab(preview_page, "Pratinjau Node")
         metrics_page = QWidget()
         metrics_layout = QVBoxLayout(metrics_page)
@@ -1483,27 +1578,27 @@ class NodeEditorPage(QWidget):
 
     def _apply_responsive_layout(self, width):
         compact = width < 1100
-        for layout, widgets, name in (
-            (self._main_toolbar_layout, self._main_toolbar_widgets, "main"),
-            (self._file_toolbar_layout, self._file_toolbar_widgets, "file"),
-        ):
-            columns = min(4, len(widgets)) if compact else len(widgets)
-            property_name = f"_{name}_toolbar_columns"
-            if getattr(self, property_name, None) == columns:
-                continue
-            for widget in widgets:
-                layout.removeWidget(widget)
-            self._populate_responsive_toolbar(layout, widgets, columns)
-            for column in range(layout.columnCount()):
-                layout.setColumnStretch(column, 1 if column < columns else 0)
-            setattr(self, property_name, columns)
-        margin = 12 if compact else 22
-        self._root_layout.setContentsMargins(
-            margin,
-            12 if compact else 18,
-            margin,
-            12 if compact else 16,
+        narrow = width < 860
+        margin = 10 if compact else 22
+        vertical = 8 if compact else 14
+        self._root_layout.setContentsMargins(margin, vertical, margin, vertical)
+        self.page_subtitle.setVisible(not compact)
+        tiny = width < 560
+        self.template_combo.setMinimumContentsLength(8 if tiny else 18)
+        self.template_combo.setMinimumWidth(130 if tiny else 220)
+        for widget in self._secondary_tools:
+            widget.setVisible(not compact)
+        self.more_button.setVisible(compact)
+        self._context_layout.setDirection(
+            QBoxLayout.TopToBottom if width < 760 else QBoxLayout.LeftToRight
         )
+        if narrow != getattr(self, "_panels_narrow", None):
+            self._panels_narrow = narrow
+            for toggle in (self.palette_toggle, self.parameter_toggle):
+                toggle.setChecked(not narrow)
+
+    def _set_panel_visible(self, panel, visible):
+        panel.setVisible(bool(visible))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1515,11 +1610,22 @@ class NodeEditorPage(QWidget):
 
     def _build_palette(self):
         panel = QFrame()
-        panel.setObjectName("contentCard")
+        panel.setObjectName("nodePanel")
         panel.setMinimumWidth(190)
         panel.setMaximumWidth(300)
-        layout = QVBoxLayout(panel)
-        layout.addWidget(QLabel("Palet Node"))
+        self._palette_panel = panel
+        outer = QVBoxLayout(panel)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        header = QLabel("Palet Node")
+        header.setObjectName("nodePanelHeader")
+        outer.addWidget(header)
+        body = QWidget()
+        body.setObjectName("nodePanelBody")
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+        outer.addWidget(body, 1)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Cari node…")
         self.search.textChanged.connect(self.refresh_palette)
@@ -1542,7 +1648,8 @@ class NodeEditorPage(QWidget):
         self.node_palette.setDragDropMode(QListWidget.DragOnly)
         self.node_palette.itemDoubleClicked.connect(self.add_palette_item)
         self.node_palette.setMinimumHeight(180)
-        layout.addWidget(self.node_palette)
+        self.node_palette.setIconSize(QSize(12, 12))
+        layout.addWidget(self.node_palette, 1)
         button = QPushButton("Tambah Node")
         button.setObjectName("secondaryButton")
         button.clicked.connect(self.add_palette_node)
@@ -1555,8 +1662,23 @@ class NodeEditorPage(QWidget):
             self._palette_items[spec_id] = item
             self._set_palette_item_metadata(spec_id, spec)
         self.refresh_palette()
-        layout.addStretch(1)
         return panel
+
+    def _category_icon(self, category):
+        cache = self.__dict__.setdefault("_category_icons", {})
+        icon = cache.get(category)
+        if icon is None:
+            pixmap = QPixmap(12, 12)
+            pixmap.fill(Qt.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(category_color(category))
+            painter.drawRoundedRect(QRectF(0, 0, 12, 12), 3, 3)
+            painter.end()
+            icon = QIcon(pixmap)
+            cache[category] = icon
+        return icon
 
     def _missing_package_for_spec(self, spec):
         module_name = spec.check_package
@@ -1585,6 +1707,7 @@ class NodeEditorPage(QWidget):
         if spec.max_recommended_rows < 100_000:
             label += f"  (batas saran {spec.max_recommended_rows:,} baris)"
         item.setText(label)
+        item.setIcon(self._category_icon(spec.category))
         input_names = ", ".join(port.name for port in spec.inputs) or "tidak ada"
         output_names = ", ".join(port.name for port in spec.outputs) or "tidak ada"
         tooltip = (
@@ -1619,15 +1742,21 @@ class NodeEditorPage(QWidget):
 
     def _build_parameters(self):
         panel = QFrame()
-        panel.setObjectName("contentCard")
+        panel.setObjectName("nodePanel")
         panel.setMinimumWidth(210)
         panel.setMaximumWidth(340)
+        self._parameter_panel = panel
         layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.parameter_tabs = QTabWidget()
+        self.parameter_tabs.setObjectName("nodeTabs")
+        self.parameter_tabs.setDocumentMode(True)
         parameter_page = QWidget()
         parameter_layout = QVBoxLayout(parameter_page)
         parameter_layout.setContentsMargins(6, 6, 6, 6)
-        parameter_layout.addWidget(QLabel("Parameter"))
+        parameter_title = QLabel("Parameter node")
+        parameter_title.setObjectName("nodeEditorSectionTitle")
+        parameter_layout.addWidget(parameter_title)
         self.parameter_form = QFormLayout()
         self.parameter_box = QWidget()
         self.parameter_box.setLayout(self.parameter_form)
@@ -3262,7 +3391,7 @@ class NodeEditorPage(QWidget):
             self.scene.addItem(arrow)
             self.cables[edge] = (cable, arrow)
         cable.setPath(path)
-        pen = QPen(color, 2.6, Qt.SolidLine)
+        pen = QPen(color, 2.2, Qt.SolidLine)
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
         cable.setPen(pen)
