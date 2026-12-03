@@ -11,7 +11,7 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
-    QEvent, QPoint, QSettings, Qt, QThread, QTimer, QPropertyAnimation,
+    QEvent, QObject, QPoint, QSettings, Qt, QThread, QTimer, QPropertyAnimation,
     QEasingCurve, Signal, Slot,
 )
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
@@ -557,6 +557,19 @@ class _ChatThread(QThread):
             self.completed.emit(response)
 
 
+class _ParentResizeWatcher(QObject):
+    """Calls ``callback`` whenever the watched parent widget is resized."""
+
+    def __init__(self, parent, callback) -> None:
+        super().__init__(parent)
+        self._callback = callback
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self._callback()
+        return False
+
+
 class TanyaDoraPage(QWidget):
     """A local-only chat workspace grounded in the Dora Knowledge Base."""
 
@@ -608,7 +621,12 @@ class TanyaDoraPage(QWidget):
         self._pending_conversation_id: str | None = None
         self._build_ui()
         if self.compact_mode and self.parentWidget() is not None:
-            self.parentWidget().installEventFilter(self)
+            # A dedicated watcher: the page's own eventFilter was never called
+            # for the parent's resize, which left the chat cut off in smaller windows.
+            self._parent_watcher = _ParentResizeWatcher(
+                self.parentWidget(), self._position_compact_overlay
+            )
+            self.parentWidget().installEventFilter(self._parent_watcher)
             self._position_compact_overlay()
             QTimer.singleShot(0, self._position_compact_overlay)
         self._load_conversations()
@@ -1005,6 +1023,10 @@ class TanyaDoraPage(QWidget):
             root.setStretch(1, 1)
             self._render_messages(())
 
+        self._input_min_height = ui_px(48) if self.compact_mode else ui_px(88)
+        self._input_max_height = ui_px(140) if self.compact_mode else ui_px(210)
+        self.message_input.textChanged.connect(self._fit_input_height)
+        self._fit_input_height()
         shortcut = QShortcut(QKeySequence("Ctrl+Return"), self.message_input)
         shortcut.activated.connect(lambda: self._send_message())
         shortcut_alt = QShortcut(QKeySequence("Ctrl+Enter"), self.message_input)
@@ -1089,9 +1111,25 @@ class TanyaDoraPage(QWidget):
             self._drag_pos = None
         super().mouseReleaseEvent(event)
 
+    @Slot()
+    def _fit_input_height(self) -> None:
+        """Grow the message box with its text (wrapped lines included), up to a cap."""
+        edit = self.message_input
+        document = edit.document()
+        lines = max(1, int(round(document.documentLayout().documentSize().height())))
+        chrome = edit.height() - edit.viewport().height()
+        wanted = (
+            lines * edit.fontMetrics().lineSpacing()
+            + int(document.documentMargin() * 2)
+            + max(chrome, 0)
+        )
+        wanted = max(self._input_min_height, min(self._input_max_height, wanted))
+        if edit.height() != wanted:
+            edit.setFixedHeight(wanted)
+
     def eventFilter(self, watched, event) -> bool:
-        if self.compact_mode and watched is self.parentWidget() and event.type() == QEvent.Type.Resize:
-            QTimer.singleShot(0, self._position_compact_overlay)
+        if watched is self.message_input and event.type() == QEvent.Type.Resize:
+            self._fit_input_height()
         if (
             watched in (self.message_input, self.message_input.viewport())
             and event.type() == QEvent.Type.KeyPress

@@ -2513,7 +2513,7 @@ QLineEdit#visionDatasetPath:focus, QComboBox#visionTaskSelector:focus {
     font-weight: 750;
 }
 #tanyaDoraSubtitle, #tanyaDoraPrivacyNote, #tanyaDoraActivity {
-    color: #7A899C;
+    color: #586679;
     font-size: @px(12);
 }
 #tanyaDoraStatus {
@@ -2583,10 +2583,10 @@ QLineEdit#visionDatasetPath:focus, QComboBox#visionTaskSelector:focus {
 }
 #tanyaDoraReferences { background: #F7FAFE; border: @px(1) solid #E5ECF5; border-radius: @px(9); }
 #tanyaDoraReferenceHeading { color: #48627F; font-size: @px(11); min-width: @px(95); }
-#tanyaDoraSourceDetail { color: #607188; font-size: @px(10); }
+#tanyaDoraSourceDetail { color: #556377; font-size: @px(11); }
 #tanyaDoraInput {
     background: #FFFFFF;
-    border: @px(1) solid #CAD9E9;
+    border: @px(1) solid #7C92A8;
     border-radius: @px(10);
     color: #24364D;
     font-size: @px(13);
@@ -2742,8 +2742,8 @@ QLineEdit#visionDatasetPath:focus, QComboBox#visionTaskSelector:focus {
 }
 
 #tanyaDoraDemoTag {
-    color: #7A98B0;
-    font-size: @px(9);
+    color: #4F6B83;
+    font-size: @px(11);
     font-weight: 700;
     letter-spacing: 0.06em;
 }
@@ -2758,7 +2758,7 @@ QLineEdit#visionDatasetPath:focus, QComboBox#visionTaskSelector:focus {
     max-width: @px(80);
 }
 #tanyaDoraTypingDot {
-    color: #BDD0E0;
+    color: #758A9D;
     font-size: @px(10);
 }
 #tanyaDoraTypingDot[active="true"] {
@@ -2768,7 +2768,7 @@ QLineEdit#visionDatasetPath:focus, QComboBox#visionTaskSelector:focus {
 /* ── Input area ── */
 #tanyaDoraPage[compactMode="true"] #tanyaDoraInput {
     background: #FFFFFF;
-    border: @px(1.5) solid #C8D8EB;
+    border: @px(1.5) solid #7C92A8;
     border-radius: @px(22);
     color: #1A2E42;
     font-size: @px(13);
