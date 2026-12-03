@@ -15,6 +15,10 @@ import sysconfig
 import uuid
 from pathlib import Path
 
+from app.ui.notebook_cells import (
+    FlowLayout,
+    NotebookCellWidget,
+)
 from app.ui.scale import logical_width, ui_px
 
 from PySide6.QtCore import (
@@ -80,22 +84,22 @@ class PythonCodeHighlighter(QSyntaxHighlighter):
             r"\b(?:False|None|True|and|as|assert|async|await|break|class|continue|def|del|"
             r"elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|"
             r"or|pass|raise|return|try|while|with|yield|match|case)\b",
-            "#c792ea",
+            "#0b6b0b",
             bold=True,
         )
         self._add_rule(
             r"\b(?:abs|all|any|bool|dict|enumerate|filter|float|int|len|list|map|max|min|"
             r"print|range|set|sorted|str|sum|tuple|type|zip|display|help)\b",
-            "#82aaff",
+            "#0b6b0b",
         )
-        self._add_rule(r"@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", "#ffcb6b")
-        self._add_rule(r"(?<=\bdef )\w+|(?<=\bclass )\w+", "#82aaff", bold=True)
-        self._add_rule(r"\b(?:0[xX][\da-fA-F]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\b", "#f78c6c")
+        self._add_rule(r"@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", "#8e24aa")
+        self._add_rule(r"(?<=\bdef )\w+|(?<=\bclass )\w+", "#1a0dab", bold=True)
+        self._add_rule(r"\b(?:0[xX][\da-fA-F]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\b", "#0a6640")
         self._add_rule(
             r"(?i)(?:[rubf]{0,2})?(?:\"\"\".*?\"\"\"|'''.*?'''|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')",
-            "#c3e88d",
+            "#a31515",
         )
-        self._add_rule(r"#.*$", "#7f8c9a", italic=True)
+        self._add_rule(r"#.*$", "#52707a", italic=True)
 
     def _add_rule(self, pattern: str, color: str, *, bold: bool = False, italic: bool = False):
         text_format = QTextCharFormat()
@@ -147,7 +151,7 @@ class PythonCodeEditor(QPlainTextEdit):
 
     def paint_line_number_area(self, event):
         painter = QPainter(self.line_number_area)
-        painter.fillRect(event.rect(), QColor("#111b2d"))
+        painter.fillRect(event.rect(), QColor("#f1f3f4"))
         block = self.firstVisibleBlock()
         block_number = block.blockNumber()
         top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
@@ -155,7 +159,7 @@ class PythonCodeEditor(QPlainTextEdit):
         current_block = self.textCursor().blockNumber()
         while block.isValid() and top <= event.rect().bottom():
             if block.isVisible() and bottom >= event.rect().top():
-                color = "#82aaff" if block_number == current_block else "#718096"
+                color = "#006bb8" if block_number == current_block else "#6b7280"
                 painter.setPen(QColor(color))
                 painter.drawText(
                     0,
@@ -175,7 +179,7 @@ class PythonCodeEditor(QPlainTextEdit):
         selections = []
         if not self.isReadOnly():
             selection = QTextEdit.ExtraSelection()
-            selection.format.setBackground(QColor("#203047"))
+            selection.format.setBackground(QColor("#eaf1fb"))
             selection.format.setProperty(QTextFormat.FullWidthSelection, True)
             selection.cursor = self.textCursor()
             selection.cursor.clearSelection()
@@ -828,17 +832,12 @@ print(f"Rata-rata: {scores.mean():.3f} ± {scores.std():.3f}")
         self.info_banner_container_layout.addWidget(self.info_banner)
         self.root_layout.addWidget(self.info_banner_container)
 
-        self.workspace = QHBoxLayout()
-        self.workspace.setSpacing(15)
+        self._cells: list[NotebookCellWidget] = []
+        self._cell_compact = False
         self.steps_card = self._build_steps_card()
         self.editor_card = self._build_editor_card()
-        self.editor_card.setFixedHeight(ui_px(560))
-        self.workspace.addWidget(self.steps_card, 12, Qt.AlignTop)
-        self.workspace.addWidget(self.editor_card, 34, Qt.AlignTop)
-        self.root_layout.addLayout(self.workspace)
-        self.root_layout.setAlignment(self.workspace, Qt.AlignTop)
         self.output_card = self._build_output_card()
-        self.root_layout.addWidget(self.output_card)
+        self._build_notebook_view()
 
         self.page_scroll.setWidget(container)
         outer.addWidget(self.page_scroll)
@@ -1225,6 +1224,7 @@ plt.tight_layout()
         self.notebook_toolbar.addWidget(self.restart_kernel_button)
         self.notebook_status_label = QLabel("Belum disimpan")
         self.notebook_status_label.setObjectName("editorAnalysisMuted")
+        self.notebook_status_label.setWordWrap(True)
         self.notebook_toolbar.addWidget(self.notebook_status_label)
         self.notebook_toolbar.addStretch(1)
         layout.addLayout(self.notebook_toolbar)
@@ -1342,10 +1342,6 @@ plt.tight_layout()
         self.reset_button.clicked.connect(self._reset_code)
         self.editor_heading_actions_layout.addWidget(self.reset_button)
         self.more_actions_menu = QMenu(self)
-        for action_button in (self.run_all_button, self.cancel_button):
-            action = QWidgetAction(self.more_actions_menu)
-            action.setDefaultWidget(action_button)
-            self.more_actions_menu.addAction(action)
         self.more_actions_button = QPushButton("Lainnya")
         self.more_actions_button.setObjectName("editorAnalysisMoreActions")
         self.more_actions_button.setFixedSize(86, 34)
@@ -1409,8 +1405,9 @@ plt.tight_layout()
         self.code_editor.runRequested.connect(self._execute_code)
         self.code_editor.runAndAdvanceRequested.connect(self._execute_code_and_advance)
         self.code_editor.setToolTip("Ctrl+Enter untuk menjalankan kode yang sedang dipilih.")
-        self.code_editor.setFixedHeight(125)
         self.code_editor.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.code_editor.blockCountChanged.connect(self._fit_code_editor_height)
+        self._fit_code_editor_height()
         self.code_editor.textChanged.connect(self._save_current_code)
         self.code_editor.cursorPositionChanged.connect(self._update_cursor_status)
         layout.addWidget(self.code_editor, 1)
@@ -1497,6 +1494,316 @@ plt.tight_layout()
         apply_card_shadow(card)
         return card
 
+    # ------------------------------------------------------------------
+    # Notebook view: cells stacked like Colab / Jupyter
+    # ------------------------------------------------------------------
+    def _style_toolbar_button(self, button: QPushButton, object_name: str = "notebookToolButton"):
+        button.setObjectName(object_name)
+        button.setMinimumWidth(0)
+        button.setMaximumWidth(16777215)
+        button.setFixedHeight(ui_px(34))
+        button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+        button.style().unpolish(button)
+        button.style().polish(button)
+
+    def _toolbar_separator(self) -> QFrame:
+        separator = QFrame()
+        separator.setObjectName("notebookToolbarSeparator")
+        separator.setFixedSize(1, ui_px(22))
+        return separator
+
+    def _build_notebook_view(self):
+        # The original cards stay alive so every existing attribute and handler
+        # keeps working; their widgets are re-hosted below and the shells hidden.
+        for legacy in (self.steps_card, self.editor_card, self.output_card):
+            legacy.setParent(self)
+            legacy.hide()
+
+        # ---- toolbar -------------------------------------------------------
+        self.notebook_toolbar_frame = QFrame()
+        self.notebook_toolbar_frame.setObjectName("notebookToolbar")
+        toolbar_box = QVBoxLayout(self.notebook_toolbar_frame)
+        toolbar_box.setContentsMargins(ui_px(10), ui_px(8), ui_px(10), ui_px(8))
+        toolbar_box.setSpacing(ui_px(6))
+        flow_host = QWidget()
+        flow = FlowLayout(flow_host, spacing=ui_px(6))
+        self.add_step_button.setText("+ Kode")
+        self.add_markdown_button.setText("+ Teks")
+        self.run_all_button.setText("Jalankan semua")
+        self.cancel_button.setText("Hentikan")
+        self.restart_kernel_button.setText("Mulai ulang Python")
+        self.open_notebook_button.setText("Buka")
+        self.save_notebook_button.setText("Simpan")
+        self.reload_notebook_button.setText("Muat ulang")
+        for button in (
+            self.add_step_button, self.add_markdown_button,
+            self.run_all_button, self.cancel_button, self.restart_kernel_button,
+            self.open_notebook_button, self.save_notebook_button, self.reload_notebook_button,
+        ):
+            self._style_toolbar_button(button)
+        for widget in (
+            self.add_step_button, self.add_markdown_button, self._toolbar_separator(),
+            self.run_all_button, self.cancel_button, self.restart_kernel_button,
+            self._toolbar_separator(),
+            self.open_notebook_button, self.save_notebook_button, self.reload_notebook_button,
+            self.notebook_status_label,
+        ):
+            flow.addWidget(widget)
+            widget.show()
+        toolbar_box.addWidget(flow_host)
+        self.execution_note.setParent(self.notebook_toolbar_frame)
+        self.execution_note.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        toolbar_box.addWidget(self.execution_note)
+        self.execution_note.show()
+        self.root_layout.addWidget(self.notebook_toolbar_frame)
+
+        # ---- the single live editor that moves into the selected cell -------
+        self.live_frame = QFrame()
+        self.live_frame.setObjectName("notebookLiveEditor")
+        live_layout = QVBoxLayout(self.live_frame)
+        live_layout.setContentsMargins(0, 0, 0, 0)
+        live_layout.setSpacing(ui_px(8))
+
+        actions_host = QWidget()
+        actions_flow = FlowLayout(actions_host, spacing=ui_px(6))
+        self.cell_type_combo.setFixedSize(ui_px(112), ui_px(32))
+        actions_flow.addWidget(self.cell_type_combo)
+        for button, label in (
+            (self.copy_button, "Salin"),
+            (self.reset_button, "Pulihkan template"),
+            (self.move_cell_up_button, "Naik"),
+            (self.move_cell_down_button, "Turun"),
+            (self.duplicate_cell_button, "Duplikat"),
+            (self.delete_cell_button, "Hapus"),
+        ):
+            button.setText(label)
+            self._style_toolbar_button(button, "notebookCellAction")
+            button.setFixedHeight(ui_px(30))
+            actions_flow.addWidget(button)
+            button.show()
+        self.cell_type_combo.show()
+        live_layout.addWidget(actions_host)
+
+        self.template_bar = QWidget()
+        self.template_bar_layout = QBoxLayout(QBoxLayout.LeftToRight, self.template_bar)
+        self.template_bar_layout.setContentsMargins(0, 0, 0, 0)
+        self.template_bar_layout.setSpacing(ui_px(12))
+        for label, field, stretch in (
+            (self.category_label, self.template_category_combo, 1),
+            (self.template_label, self.template_combo, 1),
+            (self.target_label, self.target_combo, 1),
+        ):
+            block = QVBoxLayout()
+            block.setSpacing(ui_px(4))
+            block.addWidget(label)
+            block.addWidget(field)
+            self.template_bar_layout.addLayout(block, stretch)
+        live_layout.addWidget(self.template_bar)
+        live_layout.addWidget(self.step_description)
+        live_layout.addWidget(self.code_editor)
+        live_layout.addWidget(self.markdown_preview)
+        for widget in (self.category_label, self.template_label, self.target_label,
+                       self.template_category_combo, self.template_combo, self.target_combo,
+                       self.step_description, self.code_editor):
+            widget.show()
+        self.live_frame.setParent(self)
+        self.live_frame.hide()
+
+        # ---- cells ---------------------------------------------------------
+        self.cells_host = QWidget()
+        self.cells_host.setObjectName("notebookCells")
+        self.cells_layout = QVBoxLayout(self.cells_host)
+        self.cells_layout.setContentsMargins(0, 0, 0, 0)
+        self.cells_layout.setSpacing(ui_px(10))
+        self.root_layout.addWidget(self.cells_host)
+
+        # ---- add-cell bar --------------------------------------------------
+        self.add_cell_bar = QWidget()
+        add_bar_layout = QHBoxLayout(self.add_cell_bar)
+        add_bar_layout.setContentsMargins(0, 0, 0, 0)
+        add_bar_layout.setSpacing(ui_px(8))
+        self.append_code_button = QPushButton("+ Kode")
+        self.append_text_button = QPushButton("+ Teks")
+        for button in (self.append_code_button, self.append_text_button):
+            button.setObjectName("notebookAddCell")
+            button.setFixedHeight(ui_px(34))
+            add_bar_layout.addWidget(button)
+        add_bar_layout.addStretch(1)
+        self.append_code_button.clicked.connect(lambda: self._insert_cell("code", len(self._steps)))
+        self.append_text_button.clicked.connect(lambda: self._insert_cell("markdown", len(self._steps)))
+        self.root_layout.addWidget(self.add_cell_bar)
+
+        # ---- library and log panel (collapsed) -------------------------------
+        self.library_panel = QFrame()
+        self.library_panel.setObjectName("notebookLibraryPanel")
+        panel_layout = QVBoxLayout(self.library_panel)
+        panel_layout.setContentsMargins(ui_px(12), ui_px(8), ui_px(12), ui_px(10))
+        panel_layout.setSpacing(ui_px(8))
+        self.library_toggle = QPushButton("Library dan log pemasangan")
+        self.library_toggle.setObjectName("notebookLibraryToggle")
+        self.library_toggle.setCheckable(True)
+        self.library_toggle.setFixedHeight(ui_px(30))
+        self.library_toggle.setToolTip("Pasang library Python tambahan untuk proyek ini.")
+        panel_layout.addWidget(self.library_toggle)
+        self.library_body = QWidget()
+        body_layout = QVBoxLayout(self.library_body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(ui_px(8))
+        self.library_row_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        self.library_row_layout.setSpacing(ui_px(8))
+        self.library_row_layout.addWidget(self.library_input, 1)
+        self.library_row_layout.addWidget(self.install_library_button)
+        body_layout.addLayout(self.library_row_layout)
+        body_layout.addWidget(self.library_status)
+        if self.output_tabs.indexOf(self.library_output) >= 0:
+            self.output_tabs.removeTab(self.output_tabs.indexOf(self.library_output))
+        self.library_output.setMinimumHeight(ui_px(150))
+        body_layout.addWidget(self.library_output)
+        for widget in (self.library_input, self.install_library_button,
+                       self.library_status, self.library_output):
+            widget.show()
+        panel_layout.addWidget(self.library_body)
+        self.library_body.hide()
+        self.library_toggle.toggled.connect(self.library_body.setVisible)
+        self.root_layout.addWidget(self.library_panel)
+        self.root_layout.addStretch(1)
+
+        self._cell_state_timer = QTimer(self)
+        self._cell_state_timer.setInterval(150)
+        self._cell_state_timer.timeout.connect(self._update_cell_run_states)
+
+    @Slot()
+    def _reveal_library_panel(self):
+        self.library_toggle.setChecked(True)
+
+    def _fit_code_editor_height(self, *_args):
+        editor = self.code_editor
+        lines = max(3, min(editor.blockCount(), 28))
+        height = lines * editor.fontMetrics().lineSpacing() + ui_px(30)
+        if editor.horizontalScrollBar().isVisible():
+            height += editor.horizontalScrollBar().height()
+        editor.setFixedHeight(height)
+
+    def _step_index(self, step: dict) -> int:
+        for index, candidate in enumerate(self._steps):
+            if candidate is step:
+                return index
+        return -1
+
+    def _create_cell(self, step: dict) -> NotebookCellWidget:
+        cell = NotebookCellWidget(step, PythonCodeHighlighter)
+        cell.selectRequested.connect(self._on_cell_select)
+        cell.runRequested.connect(self._on_cell_run)
+        cell.output.exportRequested.connect(self._show_graph_context_menu)
+        cell.set_compact(self._cell_compact)
+        return cell
+
+    def _sync_cells(self):
+        """Make the cell widgets mirror ``_steps`` (reusing widgets by identity)."""
+        if not hasattr(self, "cells_layout"):
+            return
+        existing = {id(cell.step): cell for cell in self._cells}
+        ordered: list[NotebookCellWidget] = []
+        for step in self._steps:
+            cell = existing.pop(id(step), None)
+            if cell is None:
+                cell = self._create_cell(step)
+            ordered.append(cell)
+        for stale in existing.values():
+            if self.live_frame.parentWidget() is stale.live_slot:
+                stale.release_live(self.live_frame)
+                self.live_frame.setParent(self)
+                self.live_frame.hide()
+            stale.hide()
+            stale.setParent(None)
+            stale.deleteLater()
+        while self.cells_layout.count():
+            self.cells_layout.takeAt(0)
+        for cell in ordered:
+            self.cells_layout.addWidget(cell)
+            cell.show()
+        self._cells = ordered
+        self._sync_cell_selection()
+
+    def _sync_cell_selection(self, only_changed: bool = False):
+        """Host the live editor in the selected cell and refresh the cells.
+
+        With ``only_changed`` just the previously and newly selected cells are
+        touched, which keeps selection O(1) in the number of cells.
+        """
+        if not hasattr(self, "live_frame"):
+            return
+        selected = self._selected_step
+        previous = getattr(self, "_synced_selection", -1)
+        self._synced_selection = selected
+        if only_changed and len(self._cells) == len(self._steps):
+            wanted = sorted({i for i in (previous, selected) if 0 <= i < len(self._cells)})
+        else:
+            wanted = range(len(self._cells))
+        for index in wanted:
+            cell = self._cells[index]
+            step = self._steps[index]
+            is_selected = index == selected
+            if not is_selected and self.live_frame.parentWidget() is cell.live_slot:
+                cell.release_live(self.live_frame)
+                self.live_frame.setParent(self)
+                self.live_frame.hide()
+            cell.index = index
+            cell.set_selected(is_selected)
+            cell.update_from_step(step)
+            if step.get("cell_type", "code") == "code":
+                cell.output.set_content(
+                    self._step_output_html(step), step.get("charts", []), bool(step.get("has_error"))
+                )
+            else:
+                cell.output.set_content("", [], False)
+            if is_selected:
+                cell_type = step.get("cell_type", "code")
+                self.template_bar.setVisible(cell_type == "code")
+                self.step_description.setVisible(cell_type == "code")
+                if self.live_frame.parentWidget() is not cell.live_slot:
+                    cell.host_live(self.live_frame)
+                self.live_frame.show()
+        self._update_cell_run_states()
+
+    def _update_cell_run_states(self):
+        if not hasattr(self, "_cells"):
+            return
+        busy = bool(self._kernel_busy or self._execution_queue)
+        for index, cell in enumerate(self._cells):
+            step = cell.step
+            is_code = step.get("cell_type", "code") == "code"
+            if is_code and self._kernel_busy and index == self._running_step_index:
+                state = "running"
+            elif is_code and index in self._execution_queue:
+                state = "queued"
+            else:
+                state = "idle"
+            cell.run_button.set_state(state)
+            cell.run_button.setEnabled(
+                is_code and (state == "running" or (self._dataframe is not None and not busy
+                                                    and not self._execution_controls_locked))
+            )
+
+    def _on_cell_select(self, step: dict):
+        index = self._step_index(step)
+        if index < 0 or self._execution_controls_locked:
+            return
+        if index != self._selected_step or self.step_list.currentRow() != index:
+            self.step_list.setCurrentRow(index)
+        self.code_editor.setFocus()
+
+    def _on_cell_run(self, step: dict):
+        index = self._step_index(step)
+        if index < 0:
+            return
+        if self._kernel_busy and index == self._running_step_index:
+            self._terminate_run()
+            return
+        if index != self._selected_step or self.step_list.currentRow() != index:
+            self.step_list.setCurrentRow(index)
+        self._execute_code()
+
     def _populate_step_list(self):
         self.step_list.blockSignals(True)
         self.step_list.clear()
@@ -1511,6 +1818,7 @@ plt.tight_layout()
             self.step_list.addItem(item)
         self.step_list.blockSignals(False)
         self._update_cell_controls()
+        self._sync_cells()
 
     def _update_cell_controls(self):
         has_cell = 0 <= self._selected_step < len(self._steps)
@@ -1570,6 +1878,7 @@ plt.tight_layout()
         if hasattr(self, "reload_notebook_button"):
             self.reload_notebook_button.setEnabled(not locked)
         self._update_cell_controls()
+        self._update_cell_run_states()
 
     @Slot()
     def _update_cursor_status(self):
@@ -1880,6 +2189,7 @@ plt.tight_layout()
             self.output_text.clear()
             self._clear_graphs()
             self._update_cell_controls()
+            self._sync_cell_selection()
             self._schedule_autosave()
             return
         self._selected_step = index
@@ -1916,6 +2226,8 @@ plt.tight_layout()
         self._update_target_controls(step["code"] if is_code else "")
         self._render_step_output(step)
         self._update_cell_controls()
+        self._fit_code_editor_height()
+        self._sync_cell_selection(only_changed=True)
         self._schedule_autosave()
 
     def _set_cell_editing_mode(self, cell_type: str):
@@ -1946,6 +2258,7 @@ plt.tight_layout()
         self.run_all_button.setEnabled(self._dataframe is not None and any(
             step.get("cell_type", "code") == "code" for step in self._steps
         ) and not self._kernel_busy)
+        self._update_cell_run_states()
 
     @Slot(str)
     def _category_changed(self, category: str):
@@ -2131,10 +2444,13 @@ plt.tight_layout()
         style.polish(self.execution_note)
         if active:
             self._run_animation.start()
+            self._cell_state_timer.start()
         else:
             self._run_animation.stop()
+            self._cell_state_timer.stop()
             self._run_opacity_effect.setOpacity(1.0)
         self.execution_note.update()
+        self._update_cell_run_states()
 
     @Slot()
     def _execute_code(self):
@@ -2363,7 +2679,7 @@ plt.tight_layout()
         if not continuing_install:
             self._package_log = ""
             self.library_output.clear()
-        self.output_tabs.setCurrentIndex(2)
+        self._reveal_library_panel()
         self._append_library_log(
             f"$ python -m pip install --no-deps --target \"{self._environment_site_packages()}\" {package}\n\n"
         )
@@ -2448,7 +2764,7 @@ plt.tight_layout()
                     + f"\n\nModul '{module}' belum dikenali sebagai dependensi yang bisa dipasang otomatis. "
                     + "Pastikan nama paket PyPI-nya, lalu pasang melalui tab Library."
                 )
-                self.output_tabs.setCurrentIndex(2)
+                self._reveal_library_panel()
                 self.library_status.setText(
                     f"Modul {module} belum ada. Masukkan nama paket PyPI yang sesuai di Library."
                 )
@@ -2666,7 +2982,7 @@ plt.tight_layout()
         self._package_install_mode = "manual"
         self._package_log = ""
         self.library_output.clear()
-        self.output_tabs.setCurrentIndex(2)
+        self._reveal_library_panel()
         self.library_status.setText(
             f"Memasang {', '.join(packages)} ke lingkungan proyek..."
         )
@@ -2792,7 +3108,7 @@ plt.tight_layout()
             self.library_status.setText("Pemasangan gagal. Periksa log pada tab Library.")
             self.execution_note.setText("Library tidak berhasil dipasang.")
 
-    def _render_step_output(self, step: dict):
+    def _step_output_parts(self, step: dict) -> list[str]:
         output_parts = []
         text_output = step.get("output", "")
         if text_output:
@@ -2809,6 +3125,15 @@ plt.tight_layout()
                 output_parts.append(str(rich_html))
             elif rich_text and not text_output:
                 output_parts.append(f"<pre>{html.escape(str(rich_text))}</pre>")
+        return output_parts
+
+    def _step_output_html(self, step: dict) -> str:
+        return "<hr style='border:0;border-top:1px solid #e3e8ef'>".join(
+            self._step_output_parts(step)
+        )
+
+    def _render_step_output(self, step: dict):
+        output_parts = self._step_output_parts(step)
         self.output_text.setHtml(
             "<html><body style='font-family:Segoe UI, sans-serif; color:#20324A'>"
             + "<hr style='border:0;border-top:1px solid #e3e8ef'>".join(output_parts)
@@ -3447,19 +3772,17 @@ plt.tight_layout()
             self.library_status.setText("Belum ada library tambahan di lingkungan proyek ini.")
 
     def _apply_responsive_layout(self, width: int):
-        compact = logical_width(width) < 1080
+        logical = logical_width(width)
+        compact = logical < 1080
+        narrow = logical < NotebookCellWidget.COMPACT_WIDTH + 120
         self.root_layout.setContentsMargins(
-            16 if logical_width(width) < 760 else 12,
+            16 if logical < 760 else 12,
             28,
-            16 if logical_width(width) < 760 else 10,
+            16 if logical < 760 else 10,
             12,
         )
-        self.root_layout.setSpacing(28)
-        self.title_block.setContentsMargins(
-            0 if logical_width(width) < 1080 else 36, 0, 0, 0
-        )
-        self.workspace.setDirection(QBoxLayout.TopToBottom if compact else QBoxLayout.LeftToRight)
-        self.workspace.setSpacing(15)
+        self.root_layout.setSpacing(20)
+        self.title_block.setContentsMargins(0 if compact else 36, 0, 0, 0)
         if compact:
             self.editor_header_container.setMinimumHeight(0)
             self.editor_header_container.setMaximumHeight(16777215)
@@ -3471,39 +3794,17 @@ plt.tight_layout()
             self.editor_header_container.setFixedHeight(ui_px(66))
             self.info_banner.setFixedHeight(ui_px(56))
             self.info_banner_container.setFixedHeight(ui_px(56))
-        if compact:
-            self.editor_card.setMinimumHeight(0)
-            self.editor_card.setMaximumHeight(16777215)
-        else:
-            self.editor_card.setFixedHeight(ui_px(560))
-        self.template_toolbar.setDirection(
-            QBoxLayout.TopToBottom if logical_width(width) < 760 else QBoxLayout.LeftToRight
-        )
-        self.notebook_toolbar.setDirection(
-            QBoxLayout.TopToBottom if logical_width(width) < 760 else QBoxLayout.LeftToRight
-        )
-        self.library_row.setDirection(
-            QBoxLayout.TopToBottom if logical_width(width) < 650 else QBoxLayout.LeftToRight
-        )
-        self.editor_heading.setDirection(
-            QBoxLayout.TopToBottom if logical_width(width) < 760 else QBoxLayout.LeftToRight
-        )
-        self.editor_heading_actions_layout.setDirection(
-            QBoxLayout.TopToBottom if logical_width(width) < 760 else QBoxLayout.LeftToRight
-        )
-        self.execution_note.setAlignment(
-            Qt.AlignLeft | Qt.AlignVCenter
-            if logical_width(width) < 650
-            else Qt.AlignRight | Qt.AlignVCenter
-        )
-        if compact:
-            self.steps_card.setMinimumWidth(0)
-            self.steps_card.setMaximumWidth(16777215)
-            self.steps_card.setMinimumHeight(0)
-            self.steps_card.setMaximumHeight(16777215)
-        else:
-            self.steps_card.setFixedWidth(264)
-            self.steps_card.setFixedHeight(393)
+        self.execution_note.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self._cell_compact = narrow
+        for cell in getattr(self, "_cells", []):
+            cell.set_compact(narrow)
+        if hasattr(self, "template_bar_layout"):
+            self.template_bar_layout.setDirection(
+                QBoxLayout.TopToBottom if logical < 760 else QBoxLayout.LeftToRight
+            )
+            self.library_row_layout.setDirection(
+                QBoxLayout.TopToBottom if logical < 650 else QBoxLayout.LeftToRight
+            )
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
