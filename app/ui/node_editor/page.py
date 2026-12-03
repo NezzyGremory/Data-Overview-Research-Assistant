@@ -23,7 +23,7 @@ from PySide6.QtCore import (
     QThreadPool, QTimer, Qt, Signal, Slot,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTextCursor,
+    QBrush, QColor, QDrag, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTextCursor,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QComboBox, QMenu, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGraphicsEllipseItem,
@@ -48,11 +48,11 @@ CATEGORY_COLORS = {
     "Preprocessing": "#0B7A6E",
     "Data Tidak Seimbang": "#0B7A6E",
     "Transformer": "#7A5BC7",
-    "Classification": "#B85F0B",
+    "Classification": "#A85500",
     "Regression": "#B4472B",
     "Clustering": "#B5497F",
     "Anomaly Detection": "#9A4D4D",
-    "Model": "#B85F0B",
+    "Model": "#A85500",
     "Ensemble": "#8A6D1F",
     "Forecasting": "#46721F",
     "Validation": "#2F6F91",
@@ -248,7 +248,13 @@ class GraphNodeItem(QGraphicsRectItem):
 
     def __init__(self, page, node, x, y):
         self.is_dataset_source = node.spec_id == "load_dataset"
-        self.node_height = self.SOURCE_HEIGHT if self.is_dataset_source else self.H
+        port_rows = max(
+            len(page.engine.specs[node.spec_id].inputs),
+            len(page.engine.specs[node.spec_id].outputs),
+        )
+        # Room for the header, every port row and the status line beneath them.
+        needed = 44 + max(0, port_rows - 1) * 23 + 40
+        self.node_height = self.SOURCE_HEIGHT if self.is_dataset_source else max(self.H, needed)
         super().__init__(0, 0, self.W, self.node_height)
         self.page, self.node_id = page, node.id
         self.setPos(x, y)
@@ -257,15 +263,20 @@ class GraphNodeItem(QGraphicsRectItem):
         self.setBrush(QColor("white"))
         self.setPen(QPen(QColor("#8C97A6"), 1))
         self.setZValue(1)
-        self._status_color = QColor("#9AA5B4")
-        self.title = QGraphicsTextItem(page.engine.specs[node.spec_id].name, self)
+        self._status_color = QColor("#7C8899")
+        full_name = page.engine.specs[node.spec_id].name
+        self.title = QGraphicsTextItem(self)
         self.title.setDefaultTextColor("#FFFFFF")
         title_font = self.title.font()
         title_font.setBold(True)
         title_font.setPointSize(9)
         self.title.setFont(title_font)
+        # One line only: a wrapped title would spill out of the coloured header.
+        self.title.setPlainText(
+            QFontMetrics(title_font).elidedText(full_name, Qt.ElideRight, self.W - 24)
+        )
         self.title.setPos(10, 5)
-        self.title.setTextWidth(self.W - 24)
+        self.setToolTip(full_name)
         self.title.setAcceptedMouseButtons(Qt.NoButton)
         self.port_items = {}
         spec = page.engine.specs[node.spec_id]
@@ -287,7 +298,7 @@ class GraphNodeItem(QGraphicsRectItem):
                 text.setPos(10 if side == "in" else 112, yy - 10)
                 text.setAcceptedMouseButtons(Qt.NoButton)
         self.status = QGraphicsTextItem(node.status, self)
-        self.status.setDefaultTextColor("#75849A")
+        self.status.setDefaultTextColor("#5F6E83")
         self.status.setPos(22, self.node_height - 25)
         self.status.setTextWidth(self.W - 34)
         self.status.setAcceptedMouseButtons(Qt.NoButton)
@@ -371,9 +382,9 @@ class GraphNodeItem(QGraphicsRectItem):
 
     def set_status(self, text):
         self.status.setPlainText(text)
-        color = {"berjalan": "#0D99FF", "selesai": "#098E00", "error": "#E00000"}.get(text, "#75849A")
+        color = {"berjalan": "#0A6CB5", "selesai": "#087A0A", "error": "#C00000"}.get(text, "#5F6E83")
         self.status.setDefaultTextColor(color)
-        self._status_color = QColor(color if text in {"berjalan", "selesai", "error"} else "#9AA5B4")
+        self._status_color = QColor(color if text in {"berjalan", "selesai", "error"} else "#7C8899")
         border = color if text in {"berjalan", "error"} else "#8C97A6"
         self.setPen(QPen(QColor(border), 2 if text == "berjalan" else 1))
         self.update()
