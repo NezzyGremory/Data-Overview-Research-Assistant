@@ -6,6 +6,7 @@ import json
 import re
 import socket
 import threading
+import weakref
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
@@ -15,6 +16,7 @@ from PySide6.QtCore import (
     QEasingCurve, Signal, Slot,
 )
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
+import shiboken6
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -40,6 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ai.dataset_summary import format_summary_text, summarize_dataframe
 from app.ai.conversation_store import (
     ConversationMessage,
     ConversationStore,
@@ -52,6 +55,18 @@ from app.ai.model_versioning import ModelVersionStore
 from app.ai.rag_pipeline import RAGPipeline, RAGResponse
 from app.ai.tool_calling import ToolExecution, build_dora_tool_registry
 from app.ui.scale import logical_width, ui_px
+
+
+SUMMARY_REQUEST_TEXT = "Rangkum dataset yang sedang aktif."
+SUMMARY_AGENT_INSTRUCTION = (
+    "Permintaan ini adalah ringkasan dataset. Panggil tool summarize_dataset terlebih dahulu, "
+    "lalu susun ringkasan sesuai panduan RANGKUMAN DATASET memakai angka dari hasil tool saja."
+)
+LOCAL_SUMMARY_MODEL = "ringkasan-lokal"
+NO_DATASET_ANSWER = (
+    "Belum ada dataset aktif. Unggah dataset lewat menu Dataset terlebih dahulu, "
+    "lalu tekan Rangkum dataset lagi."
+)
 
 
 def _local_test_answer(question: str) -> str:
@@ -557,6 +572,26 @@ class _ChatThread(QThread):
             self.completed.emit(response)
 
 
+class _DatasetSummaryThread(QThread):
+    """Compute the deterministic dataset summary off the UI thread (no LLM)."""
+
+    completed = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, dataframe, name: str | None, parent=None) -> None:
+        super().__init__(parent)
+        self.dataframe = dataframe
+        self.name = name
+
+    def run(self) -> None:
+        try:
+            text = format_summary_text(summarize_dataframe(self.dataframe, self.name))
+        except Exception as error:
+            self.failed.emit(str(error) or error.__class__.__name__)
+        else:
+            self.completed.emit(text)
+
+
 class _ParentResizeWatcher(QObject):
     """Calls ``callback`` whenever the watched parent widget is resized."""
 
@@ -619,6 +654,8 @@ class TanyaDoraPage(QWidget):
         self._typing_bubble: QWidget | None = None
         self._pending_local_answer: str | None = None
         self._pending_conversation_id: str | None = None
+        self._summary_thread: _DatasetSummaryThread | None = None
+        self._next_turn_instructions = ""
         self._build_ui()
         if self.compact_mode and self.parentWidget() is not None:
             # A dedicated watcher: the page's own eventFilter was never called
@@ -945,6 +982,23 @@ class TanyaDoraPage(QWidget):
         self.activity_label.setWordWrap(True)
         chat_layout.addWidget(self.activity_label)
 
+        quick_actions = QHBoxLayout()
+        quick_actions.setContentsMargins(0, 0, 0, 0)
+        quick_actions.setSpacing(ui_px(6))
+        self.summarize_button = QPushButton("Rangkum dataset")
+        self.summarize_button.setObjectName("tanyaDoraQuickAction")
+        self.summarize_button.setCursor(Qt.PointingHandCursor)
+        self.summarize_button.setToolTip(
+            "Buat ringkasan dataset aktif: ukuran, kualitas data, kolom penting, temuan, dan saran langkah berikutnya."
+        )
+        self.summarize_button.setAccessibleName("Rangkum dataset aktif")
+        self.summarize_button.clicked.connect(
+            lambda _checked=False: self._summarize_dataset()
+        )
+        quick_actions.addWidget(self.summarize_button)
+        quick_actions.addStretch(1)
+        chat_layout.addLayout(quick_actions)
+
         input_row = QHBoxLayout()
         input_row.setSpacing(ui_px(10))
         self.message_input = QPlainTextEdit()
@@ -1025,7 +1079,21 @@ class TanyaDoraPage(QWidget):
 
         self._input_min_height = ui_px(48) if self.compact_mode else ui_px(88)
         self._input_max_height = ui_px(140) if self.compact_mode else ui_px(210)
-        self.message_input.textChanged.connect(self._fit_input_height)
+        # Connect through a plain function holding a weak reference instead of
+        # the bound method. A bound-method connection makes PySide resolve the
+        # slot on this page's meta-object; while the page is being destroyed
+        # that lookup sees a bare QWidget and logs "addMetaMethod: Cannot add
+        # dynamic method ... No Wrapper found".
+        page_ref = weakref.ref(self)
+
+        def fit_input_height_on_change() -> None:
+            page = page_ref()
+            if page is None or page._is_shutting_down or not shiboken6.isValid(page):
+                return
+            page._fit_input_height()
+
+        self._fit_input_height_hook = fit_input_height_on_change
+        self.message_input.textChanged.connect(fit_input_height_on_change)
         self._fit_input_height()
         shortcut = QShortcut(QKeySequence("Ctrl+Return"), self.message_input)
         shortcut.activated.connect(lambda: self._send_message())
@@ -1511,6 +1579,8 @@ class TanyaDoraPage(QWidget):
             if message is not None and not user_message:
                 if message.model == "mode-uji-lokal":
                     tag_text = "BALASAN UJI"
+                elif message.model == LOCAL_SUMMARY_MODEL:
+                    tag_text = "RINGKASAN LOKAL"
                 elif message.status == "interrupted":
                     tag_text = "DIHENTIKAN"
                 elif message.status == "error":
@@ -1817,6 +1887,97 @@ class TanyaDoraPage(QWidget):
         return self.conversation_store.get_conversation(str(item.data(Qt.UserRole)))
 
     @Slot()
+    @Slot()
+    def _summarize_dataset(self) -> None:
+        """Quick action: summarise the active dataset.
+
+        With a local model the request goes through the normal agent chat,
+        which calls the summarize_dataset tool. Without one, DORA computes the
+        same deterministic summary itself and posts it as plain text.
+        """
+        if self._is_generating():
+            return
+        if str(self.model_combo.currentData() or "").strip():
+            self._next_turn_instructions = SUMMARY_AGENT_INSTRUCTION
+            self.message_input.setPlainText(SUMMARY_REQUEST_TEXT)
+            self._send_message()
+            return
+        try:
+            context = (
+                self.tool_context_provider()
+                if callable(self.tool_context_provider)
+                else None
+            )
+        except Exception as error:
+            self.activity_label.setText(f"Konteks dataset tidak dapat dibaca: {error}")
+            return
+        context = context if isinstance(context, Mapping) else {}
+        dataframe = context.get("dataframe")
+        dataset_info = context.get("active_dataset")
+        name = dataset_info.get("name") if isinstance(dataset_info, Mapping) else None
+
+        conversation_id = self._active_conversation_id
+        if conversation_id is None:
+            conversation = self.conversation_store.create_conversation()
+            conversation_id = conversation.conversation_id
+            self._active_conversation_id = conversation_id
+        self._mark_temporary_conversation(conversation_id)
+        self.conversation_store.append_message(conversation_id, "user", SUMMARY_REQUEST_TEXT)
+        self._load_conversations(conversation_id)
+        if dataframe is None:
+            self._post_local_summary(conversation_id, NO_DATASET_ANSWER)
+            return
+
+        self.activity_label.setText("Menghitung ringkasan dataset secara lokal…")
+        self.send_button.setEnabled(False)
+        self._start_typing_indicator()
+        thread = _DatasetSummaryThread(dataframe, name, parent=self)
+        thread.completed.connect(
+            lambda text, cid=conversation_id: self._queue_ui_callback(
+                self._on_local_summary_ready, cid, text
+            )
+        )
+        thread.failed.connect(
+            lambda detail, cid=conversation_id: self._queue_ui_callback(
+                self._on_local_summary_ready,
+                cid,
+                f"Ringkasan dataset gagal dihitung: {detail[:240]}",
+            )
+        )
+        thread.finished.connect(
+            lambda thread=thread: self._queue_ui_callback(self._summary_thread_finished, thread)
+        )
+        self._summary_thread = thread
+        thread.start()
+        self._update_action_buttons()
+
+    def _on_local_summary_ready(self, conversation_id: str, text: str) -> None:
+        self._stop_typing_indicator()
+        self._post_local_summary(conversation_id, text)
+
+    def _post_local_summary(self, conversation_id: str, text: str) -> None:
+        self.conversation_store.append_message(
+            conversation_id,
+            "assistant",
+            text,
+            model=LOCAL_SUMMARY_MODEL,
+        )
+        if conversation_id == self._active_conversation_id:
+            self._render_messages(self.conversation_store.get_messages(conversation_id))
+        self._load_conversations_sidebar_only(self._active_conversation_id)
+        self.activity_label.setText(
+            "Ringkasan dihitung langsung dari dataset aktif tanpa model bahasa."
+        )
+        self.send_button.setEnabled(not self._is_generating())
+        self._update_action_buttons()
+
+    def _summary_thread_finished(self, thread: _DatasetSummaryThread) -> None:
+        if self._summary_thread is thread:
+            self._summary_thread = None
+        thread.deleteLater()
+        self.send_button.setEnabled(not self._is_generating())
+        self._update_action_buttons()
+
     def _send_message(self, *, regenerate: bool = False) -> None:
         try:
             self._send_message_impl(regenerate=regenerate)
@@ -1830,6 +1991,8 @@ class TanyaDoraPage(QWidget):
     def _send_message_impl(self, *, regenerate: bool = False) -> None:
         if self._is_generating():
             return
+        turn_instructions = self._next_turn_instructions
+        self._next_turn_instructions = ""
         model_name = str(self.model_combo.currentData() or "").strip()
 
         conversation_id = self._active_conversation_id
@@ -1931,7 +2094,11 @@ class TanyaDoraPage(QWidget):
             history=history,
             tool_registry=tool_registry,
             include_knowledge_base=include_knowledge_base,
-            custom_instructions=self.instructions_edit.toPlainText().strip()[:4000],
+            custom_instructions="\n\n".join(
+                part
+                for part in (self.instructions_edit.toPlainText().strip(), turn_instructions)
+                if part
+            )[:4000],
             cancel_event=cancel_event,
             parent=self,
         )
@@ -2185,6 +2352,7 @@ class TanyaDoraPage(QWidget):
         self.rename_button.setEnabled(has_conversation and not self._is_generating())
         self.delete_button.setEnabled(has_conversation and not self._is_generating())
         self.new_conversation_button.setEnabled(not generating)
+        self.summarize_button.setEnabled(not generating)
         if self.compact_mode:
             self.header_new_conversation_button.setEnabled(not generating)
         self.history_list.setEnabled(not generating)
@@ -2201,6 +2369,10 @@ class TanyaDoraPage(QWidget):
         # Also treat the local-mode typing delay as "generating" so that
         # the send button stays disabled and re-send is blocked.
         if self._typing_timer is not None and self._typing_timer.isActive():
+            return True
+        # Busy until _summary_thread_finished clears it, so the result callback
+        # queued after the worker exits cannot race a new message.
+        if self._summary_thread is not None:
             return True
         return self._chat_thread is not None and self._chat_thread.isRunning()
 
@@ -2244,6 +2416,10 @@ class TanyaDoraPage(QWidget):
         if self._shutdown_complete:
             return
         self._is_shutting_down = True
+        try:
+            self.message_input.textChanged.disconnect(self._fit_input_height_hook)
+        except (RuntimeError, TypeError):
+            pass
         if self._cancel_event is not None:
             self._cancel_event.set()
         try:
@@ -2256,6 +2432,9 @@ class TanyaDoraPage(QWidget):
         model_thread = self._model_thread
         if model_thread is not None and model_thread.isRunning():
             model_thread.wait()
+        summary_thread = self._summary_thread
+        if summary_thread is not None and summary_thread.isRunning():
+            summary_thread.wait()
         # Cancel any pending typing-delay timer
         if self._typing_timer is not None:
             self._typing_timer.stop()

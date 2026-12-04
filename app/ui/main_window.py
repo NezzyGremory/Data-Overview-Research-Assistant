@@ -14838,7 +14838,7 @@ class MainWindow(QMainWindow):
             "gap_tool_page": ("_explanation_thread",),
             "report_tool_page": ("_report_thread",),
             "vision_intelligence_page": ("_thread",),
-            "tanya_dora_page": ("_chat_thread", "_model_thread"),
+            "tanya_dora_page": ("_chat_thread", "_model_thread", "_summary_thread"),
         }
         active = []
         for page_name, attributes in worker_fields.items():
@@ -16914,7 +16914,9 @@ class MainWindow(QMainWindow):
             for key in allowed_keys
             if key in raw_analysis
         }
-        return {"active_dataset": dataset_info, "analysis": analysis}
+        # The DataFrame reference lets read-only tools (summarize_dataset,
+        # get_column_details) compute bounded summaries off the UI thread.
+        return {"active_dataset": dataset_info, "analysis": analysis, "dataframe": dataframe}
 
     def open_datasets_page(self):
         # Open the existing dataset preview when data is loaded, or the upload

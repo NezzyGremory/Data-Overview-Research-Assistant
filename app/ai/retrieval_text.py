@@ -108,7 +108,7 @@ _SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
     ("dokumen", "document", "documents", "berkas", "file"),
     ("sumber", "source", "sources", "rujukan", "referensi", "reference", "citation", "sitasi"),
     ("pencarian", "search", "cari", "mencari", "retrieval"),
-    ("ringkasan", "summary", "rangkuman", "ikhtisar"),
+    ("ringkasan", "summary", "rangkuman", "ikhtisar", "rangkum", "merangkum", "ringkas", "overview"),
     ("laporan", "report", "reporting"),
     ("akurat", "accurate", "tepat"),
 )

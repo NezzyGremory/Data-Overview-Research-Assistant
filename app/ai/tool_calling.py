@@ -214,6 +214,7 @@ def build_dora_tool_registry(
     analysis = snapshot.get("analysis")
     dataset = dataset if isinstance(dataset, Mapping) else None
     analysis = analysis if isinstance(analysis, Mapping) else {}
+    dataframe = snapshot.get("dataframe")
     registry = DoraToolRegistry()
 
     registry.register(
@@ -286,6 +287,69 @@ def build_dora_tool_registry(
         "get_correlation_results",
         "Read DORA's computed correlation result. Never derive correlation values in the model.",
         "correlations",
+    )
+    add_analysis_tool(
+        "get_outlier_analysis",
+        "Read DORA's computed outlier analysis for the active dataset.",
+        "outliers",
+    )
+    add_analysis_tool(
+        "get_data_quality",
+        "Read DORA's computed data-quality findings for the active dataset.",
+        "data_quality",
+    )
+
+    def summarize_dataset(_arguments):
+        if dataframe is None:
+            return {
+                "available": False,
+                "detail": "Tidak ada dataset aktif. Minta pengguna mengunggah dataset terlebih dahulu.",
+            }
+        from app.ai.dataset_summary import summarize_dataframe
+
+        name = dataset.get("name") if dataset else None
+        summary = summarize_dataframe(dataframe, name)
+        computed = sorted(key for key, value in analysis.items() if value is not None)
+        return {
+            "available": True,
+            **summary,
+            "dora_analysis_results": computed,
+            "note": (
+                "Dihitung langsung dari dataset aktif tanpa model bahasa. "
+                "Gunakan get_column_details untuk satu kolom."
+            ),
+        }
+
+    registry.register(
+        DoraTool(
+            "summarize_dataset",
+            "Compute an overview of the active dataset: size, column types, missing values, "
+            "duplicates, numeric ranges, outliers, dominant categories, date ranges, strong "
+            "correlations, likely ID/target columns and suggested next steps. Call this first "
+            "whenever the user asks for a summary or overview of their data.",
+            _object_schema({}),
+            summarize_dataset,
+        )
+    )
+
+    def column_details(arguments):
+        if dataframe is None:
+            return {"available": False, "detail": "Tidak ada dataset aktif."}
+        from app.ai.dataset_summary import describe_column
+
+        return describe_column(dataframe, str(arguments.get("column") or "").strip())
+
+    registry.register(
+        DoraTool(
+            "get_column_details",
+            "Profile one column of the active dataset: type, missing values, unique values, "
+            "examples, quantiles, histogram and outliers for numbers, or top values for categories.",
+            _object_schema(
+                {"column": {"type": "string", "description": "Exact column name from the dataset."}},
+                required=("column",),
+            ),
+            column_details,
+        )
     )
 
     if include_knowledge_base:

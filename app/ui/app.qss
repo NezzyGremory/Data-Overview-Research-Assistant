@@ -2570,6 +2570,20 @@ QLineEdit#visionDatasetPath:focus, QComboBox#visionTaskSelector:focus {
 #tanyaDoraIconButton { font-size: @px(18); min-width: @px(32); padding: 0; }
 #tanyaDoraIconButton:hover, #tanyaDoraSmallButton:hover { background: #EEF5FF; border-color: #B8D1EF; }
 #tanyaDoraStopButton { color: #A13A37; border-color: #E7C9C6; }
+#tanyaDoraQuickAction {
+    background: #EEF5FF;
+    border: @px(1) solid #B8D1EF;
+    border-radius: @px(14);
+    color: #0B5E9C;
+    font-size: @px(11);
+    font-weight: 650;
+    min-height: @px(28);
+    padding: 0 @px(12);
+}
+#tanyaDoraQuickAction:hover { background: #E0EDFF; border-color: #8DB6E6; }
+#tanyaDoraQuickAction:pressed { background: #D3E5FC; }
+#tanyaDoraQuickAction:focus { border-color: #2F88C8; }
+#tanyaDoraQuickAction:disabled { background: #F4F7FB; border-color: #DCE5EF; color: #8C9AAB; }
 #tanyaDoraStopButton:enabled:hover { background: #FFF0EF; }
 #tanyaDoraStopButton:disabled, #tanyaDoraSmallButton:disabled { color: #9AA7B7; }
 #tanyaDoraTranscript {
