@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="250" viewBox="0 0 1200 250" role="img" aria-labelledby="t d">
+  <title id="t">DORA workflow</title>
+  <desc id="d">Animated flow from dataset to profiling, machine-learning workflows, literature research, and report.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071426"/>
+      <stop offset="55%" stop-color="#101b43"/>
+      <stop offset="100%" stop-color="#211344"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .card { fill: #0f1d3d; stroke: #334155; stroke-width: 1.5; }
+      .ring { fill: none; stroke: url(#line); stroke-width: 2; opacity: 0; animation: ring 7.5s infinite; }
+      .label { font: 600 19px 'Segoe UI', Inter, Arial, sans-serif; fill: #e2e8f0; text-anchor: middle; }
+      .sub { font: 400 13px 'Segoe UI', Inter, Arial, sans-serif; fill: #94a3b8; text-anchor: middle; }
+      .icon { font: 30px 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif; text-anchor: middle; }
+      .flow { fill: none; stroke: #818cf8; stroke-width: 3; stroke-dasharray: 10 10; animation: dash 1.2s linear infinite; }
+      .n1 .ring { animation-delay: 0s; }
+      .n2 .ring { animation-delay: 1.5s; }
+      .n3 .ring { animation-delay: 3s; }
+      .n4 .ring { animation-delay: 4.5s; }
+      .n5 .ring { animation-delay: 6s; }
+      @keyframes dash { to { stroke-dashoffset: -20; } }
+      @keyframes ring { 0%, 100% { opacity: 0; } 6% { opacity: 1; } 20% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { .flow, .ring { animation: none; } }
+    </style>
+  </defs>
+
+  <rect width="1200" height="250" rx="22" fill="url(#bg)"/>
+
+  <path class="flow" d="M 225 125 H 265"/>
+  <path class="flow" d="M 455 125 H 495"/>
+  <path class="flow" d="M 685 125 H 725"/>
+  <path class="flow" d="M 915 125 H 955"/>
+
+  <circle r="6" fill="#7dd3fc" filter="url(#glow)">
+    <animateMotion dur="7.5s" repeatCount="indefinite" path="M 130 205 H 1070"/>
+  </circle>
+  <path d="M 130 205 H 1070" stroke="#1e293b" stroke-width="2"/>
+
+  <g class="n1">
+    <rect class="card" x="35" y="55" width="190" height="130" rx="16"/>
+    <rect class="ring" x="35" y="55" width="190" height="130" rx="16"/>
+    <text class="icon" x="130" y="98">📂</text>
+    <text class="label" x="130" y="135">Dataset</text>
+    <text class="sub" x="130" y="160">CSV · Excel · Parquet</text>
+  </g>
+  <g class="n2">
+    <rect class="card" x="265" y="55" width="190" height="130" rx="16"/>
+    <rect class="ring" x="265" y="55" width="190" height="130" rx="16"/>
+    <text class="icon" x="360" y="98">🔍</text>
+    <text class="label" x="360" y="135">Profile &amp; Clean</text>
+    <text class="sub" x="360" y="160">quality · statistics</text>
+  </g>
+  <g class="n3">
+    <rect class="card" x="495" y="55" width="190" height="130" rx="16"/>
+    <rect class="ring" x="495" y="55" width="190" height="130" rx="16"/>
+    <text class="icon" x="590" y="98">🧠</text>
+    <text class="label" x="590" y="135">ML Workflows</text>
+    <text class="sub" x="590" y="160">nodes · notebook</text>
+  </g>
+  <g class="n4">
+    <rect class="card" x="725" y="55" width="190" height="130" rx="16"/>
+    <rect class="ring" x="725" y="55" width="190" height="130" rx="16"/>
+    <text class="icon" x="820" y="98">📚</text>
+    <text class="label" x="820" y="135">Literature</text>
+    <text class="sub" x="820" y="160">papers · gaps · trends</text>
+  </g>
+  <g class="n5">
+    <rect class="card" x="955" y="55" width="190" height="130" rx="16"/>
+    <rect class="ring" x="955" y="55" width="190" height="130" rx="16"/>
+    <text class="icon" x="1050" y="98">📝</text>
+    <text class="label" x="1050" y="135">Report</text>
+    <text class="sub" x="1050" y="160">HTML · PDF</text>
+  </g>
+</svg>

@@ -1,168 +1,124 @@
 <div align="center">
-  <img src="assets/title.svg" alt="DORA: Data Overview Research & Assistant" width="100%" />
-  <br />
-  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=18&pause=1200&color=2563EB&center=true&vCenter=true&width=760&lines=Explore+and+prepare+tabular+data;Build+and+evaluate+machine-learning+workflows;Connect+data+questions+to+academic+literature" alt="Explore data, build machine-learning workflows, and discover academic literature" />
-  <br /><br />
 
-  <a href="https://github.com/NezzyGremory/Dataset-Research"><img alt="Primary language: Python" src="https://img.shields.io/badge/primary%20language-Python-3776AB?logo=python&logoColor=white&style=flat-square" /></a>
-  <a href="https://github.com/NezzyGremory/Dataset-Research/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/NezzyGremory/Dataset-Research?color=0F766E&style=flat-square" /></a>
-  <a href="https://github.com/NezzyGremory/Dataset-Research/commits/main"><img alt="Latest commit" src="https://img.shields.io/github/last-commit/NezzyGremory/Dataset-Research?color=2563EB&style=flat-square" /></a>
-  <a href="https://github.com/NezzyGremory/Dataset-Research/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/NezzyGremory/Dataset-Research?color=7C3AED&style=flat-square" /></a>
-  <img alt="Web app stage: beta" src="https://img.shields.io/badge/web%20app-beta-7C3AED?style=flat-square" />
+<img src="https://capsule-render.vercel.app/api?type=waving&height=120&color=0:071426,50:2563EB,100:7C3AED&section=header&animation=twinkling" width="100%" alt="" />
+
+<img src="assets/title.svg" alt="DORA: Data Overview Research & Assistant" width="100%" />
+
+<a href="https://github.com/NezzyGremory/Dataset-Research">
+  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=22&duration=2800&pause=900&color=38BDF8&center=true&vCenter=true&multiline=false&width=780&height=48&lines=%F0%9F%93%82+Explore+and+clean+tabular+data;%F0%9F%A7%A0+Build+and+evaluate+ML+workflows;%F0%9F%91%81%EF%B8%8F+Analyze+image+and+video+datasets;%F0%9F%93%9A+Connect+data+to+academic+literature;%F0%9F%92%AC+Ask+DORA+%E2%80%94+a+local+RAG+assistant" alt="Explore data · Build ML workflows · Analyze images · Discover literature · Ask DORA" />
+</a>
+
+<br />
+
+<a href="https://github.com/NezzyGremory/Dataset-Research"><img alt="Python" src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white&style=for-the-badge" /></a>
+<a href="https://doc.qt.io/qtforpython-6/"><img alt="PySide6" src="https://img.shields.io/badge/PySide6-Desktop-41CD52?logo=qt&logoColor=white&style=for-the-badge" /></a>
+<a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/NezzyGremory/Dataset-Research?color=0F766E&style=for-the-badge" /></a>
+<br />
+<a href="https://github.com/NezzyGremory/Dataset-Research/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/NezzyGremory/Dataset-Research?color=2563EB&style=flat-square" /></a>
+<a href="https://github.com/NezzyGremory/Dataset-Research/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/NezzyGremory/Dataset-Research?color=7C3AED&style=flat-square" /></a>
+<a href="https://github.com/NezzyGremory/Dataset-Research"><img alt="Repo size" src="https://img.shields.io/github/repo-size/NezzyGremory/Dataset-Research?color=0EA5E9&style=flat-square" /></a>
+<img alt="Web app: beta" src="https://img.shields.io/badge/web%20app-beta-7C3AED?style=flat-square" />
+
+<br /><br />
+
+**[Features](#-features)** ·
+**[Quick Start](#-quick-start)** ·
+**[Workflow](#-workflow)** ·
+**[Project Structure](#-project-structure)** ·
+**[Author](#-author)**
+
 </div>
 
-**Data Overview Research & Assistant (DORA)** is the Python desktop application in this repository. It brings local tabular-data exploration, machine-learning workflow tools, and academic-literature discovery into one workspace. The GitHub repository is named `Dataset-Research`.
+---
 
-The repository also includes a browser-based **web beta** for dataset analysis, basic cleaning, dataset discovery, and academic research. The web beta has a narrower feature set and different data-handling limits than the desktop application. No public deployment URL is recorded here yet; see [`docs/web_deployment.md`](docs/web_deployment.md) for local use and deployment.
+## 🌌 About
 
-## Table of Contents
+**Data Overview Research & Assistant (DORA)** is a Python desktop application that brings tabular-data exploration, machine-learning workflows, image and video dataset analysis, and academic-literature discovery into one local workspace. The repository is named `Dataset-Research`.
 
-- [About the Project](#about-the-project)
-- [Web Beta](#web-beta)
-- [Features](#features)
-- [Dataset](#dataset)
-- [Project Structure](#project-structure)
-- [Tech Stack](#tech-stack)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Workflow](#workflow)
-- [Results and Analysis](#results-and-analysis)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
-- [License](#license)
-- [Contact](#contact)
-- [Support](#support)
+Analysis runs on your machine. Online providers, such as dataset catalogs and paper search, are used only when you search them. The repository also includes a smaller browser-based **web beta**.
 
-## About the Project
+<p align="center">
+  <img src="assets/pipeline.svg" alt="DORA workflow: Dataset → Profile and Clean → ML Workflows → Literature → Report" width="100%" />
+</p>
 
-DORA helps researchers inspect and prepare tabular datasets, explore machine-learning approaches, and connect a research topic to relevant academic publications. The desktop application provides the full local workflow; the web beta exposes a smaller subset of dataset analysis and cleaning, plus online dataset and paper discovery. Online providers require an internet connection.
+> [!NOTE]
+> DORA supports research. It does not produce authoritative scientific conclusions. Check the original dataset, papers, provider metadata, and model evaluation before you rely on any output.
 
-The project is a research-support tool rather than a source of authoritative scientific conclusions. Review the original dataset, paper, provider metadata, and model evaluation before relying on an output.
+---
 
-## Web Beta
+## ✨ Features
 
-The browser-based beta is built with React, TypeScript, and Vite, with a FastAPI service that reuses the desktop analysis modules. It currently supports:
+<table>
+<tr>
+<td width="50%" valign="top">
 
-- Uploading CSV datasets for profiling, quality checks, statistics, ML task estimates, and method recommendations.
-- Reviewing dataset structure and previews, then imputing missing values or dropping rows with missing values and downloading the cleaned CSV.
-- Searching dataset catalogs and academic literature, reviewing research trends and landscapes, and exploring candidate research gaps.
-- Generating a research report that can be printed or saved as PDF from the browser.
+### 📂 Dataset exploration
+- Load **CSV, TSV, Excel, JSON, and Parquet** files up to 100 MB
+- Search and download datasets from **Kaggle** and **Hugging Face**
+- Profile column types, statistics, missing values, duplicates, outliers, and correlations
+- Clean data and keep **dataset versions** in the local workspace
+- Check ML readiness: target candidates, class balance, and leakage signals
 
-The web beta accepts CSV files up to **10 MB**. It has no sign-in, so uploaded files are sent to the API for processing and are removed from temporary storage after the request. Desktop-only features include the Node Editor, notebook/kernel tooling, project version history, and local runtime package installation. The Render Blueprint is in [`render.yaml`](render.yaml); the deployment dashboard supplies the public URL after deployment.
+</td>
+<td width="50%" valign="top">
 
-See [`docs/web_deployment.md`](docs/web_deployment.md) for API endpoints, access limits, deployment steps, and local development instructions.
+### 🧠 Machine learning
+- Detect candidate **task types** and **target columns**
+- Get method recommendations and model-evaluation metrics
+- Build, validate, and run visual pipelines in the **Node Editor**
+- Write and run Python cells in the notebook-style **Editor Analysis** page
+- Open and save `.ipynb` notebooks
 
-## Features
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 
-### Dataset exploration
+### 👁️ Vision Intelligence
+- Scan image folders or ZIP files (JPG, PNG, BMP, WEBP, TIFF)
+- Analyze videos (MP4, AVI, MOV, MKV) from sampled frames
+- Recognize images with **MobileNetV2** running on the CPU
+- Read labels from class folders or a metadata CSV
+- Compare classifiers using cross-validated **macro-F1**
 
-- Load local CSV, TSV, Excel (`.xlsx` / `.xls`), JSON/JSONL, or Parquet files.
-- Search and download tabular datasets from Kaggle and Hugging Face through the Dataset Search page.
-- Review dataset shape, column types, descriptive statistics, missing values, duplicates, outliers, correlations, and data-quality signals.
-- Create cleaned dataset versions and keep dataset revisions in the local workspace.
-- Review ML-readiness information such as target candidates, class balance, data leakage signals, and preprocessing guidance.
+</td>
+<td width="50%" valign="top">
 
-The [desktop analysis guide](docs/dora_user_guide.md) explains task and target selection, validation results, and supported file formats. Current implementation coverage and scientific limits are tracked in [the audit](docs/dora_comprehensive_audit.md) and [implementation status](docs/dora_implementation_status.md).
+### 📚 Academic research
+- Search **OpenAlex, Crossref, Semantic Scholar, Europe PMC, and OpenAIRE**
+- Remove duplicate papers and rank the results
+- Review trends, the research landscape, and **research-gap candidates**
+- Check journal indexing and accreditation where the provider supports it
+- Generate a research report
 
-### Machine-learning workflows
+</td>
+</tr>
+<tr>
+<td colspan="2" valign="top">
 
-- Detect candidate task types and target columns from dataset information.
-- Review method recommendations and available model-evaluation metrics.
-- Build, validate, save, and run visual workflows in the Node Editor; export workflow code and notebook artifacts from its available actions.
-- Edit and execute Python analysis cells in the notebook-style Editor Analysis page, and open or save `.ipynb` notebooks.
+### 💬 Tanya DORA: a local AI assistant
+A chat assistant that runs on local **Ollama** models and answers from your own **Knowledge Base**. It searches the knowledge base with SQLite FTS5 and optional embeddings, and every answer lists the sources it used. When no source is found, DORA says so instead of guessing. Tanya DORA can also call read-only DORA tools, search papers online if you allow it, and prepare datasets for LoRA/QLoRA fine-tuning.
 
-### Academic research
+<p align="center">
+  <img src="screenshots/tanya_dora_page.png" alt="Tanya DORA chat page in the desktop app" width="85%" />
+</p>
 
-- Search paper metadata through provider adapters for OpenAlex, Crossref, Semantic Scholar, Europe PMC, and OpenAIRE.
-- Review ranked and de-duplicated papers, publication metadata, research trends, landscape summaries, and candidate research gaps.
-- Use separate journal-index and accreditation checks where the configured provider supports them.
-- Generate a report from available dataset, ML, and research information.
-- Use local explainers and optional Gemini-backed explanations where configured.
+</td>
+</tr>
+</table>
 
 <details>
-  <summary>More about the evaluation tools</summary>
+  <summary><b>🧪 Evaluation tools</b></summary>
+  <br />
 
-  The separate `evaluation/` package contains runners for task/domain detection, method recommendations, quality, robustness, performance, ranking and gap labels, and deduplication checks. It can save machine-readable evaluation reports under the local `data/evaluation/results/` directory. Some research-ranking evaluations require human-labeled inputs; the evaluation protocol describes the requirements and interpretation limits.
+  The separate `evaluation/` package has runners for task and domain detection, method recommendations, data quality, robustness, performance, ranking and gap labels, and deduplication. It saves JSON reports under `data/evaluation/results/`. Some ranking evaluations need human-labeled inputs; see [`docs/EVALUATION_PROTOCOL.md`](docs/EVALUATION_PROTOCOL.md).
 </details>
 
-## Dataset
+---
 
-This repository is an application, not a dataset release. There is no fixed research dataset, notebook, row count, or feature schema committed with the source. Row and column counts depend on the file selected by the user or the provider result downloaded at runtime.
+## 🚀 Quick Start
 
-| Dataset source | Formats | Rows and columns | How to obtain it |
-| --- | --- | --- | --- |
-| User-provided tabular data | CSV, TSV, XLSX, XLS, JSON, Parquet | Varies by file; the application displays the loaded shape and column names. | Select a local file in the Dataset page. |
-| Public community datasets | Kaggle and Hugging Face results; available file types depend on the provider entry. | Varies by dataset and selected file. | Search by keyword in **Dataset Search**, review the source page and license, then download. |
-| Evaluation datasets | OpenML IDs and provenance are described by the local evaluation manifest when available; downloaded copies are stored as CSV under `data/evaluation/`. | Varies by dataset ID and split. No single row or feature count applies to the suite. | Provide `evaluation/manifests/dataset_ground_truth.csv`, then run the evaluation download command below. |
-
-The desktop dataset loader accepts files up to **100 MB**. The web beta accepts CSV files up to **10 MB**. Dataset Search can directly download JSONL files from supported provider entries, but `.jsonl` is not one of the dataset loader's accepted input suffixes; convert it to a supported format before importing it into analysis.
-
-Evaluation manifests, downloaded datasets, application databases, and evaluation results are local runtime data and are not included in the versioned source. Do not commit user data, provider credentials, or `.env` files.
-
-<!-- ISI: if this repository is intended to ship a fixed research dataset, document its canonical source, license, version, row count, target, and important feature columns here. -->
-
-## Project Structure
-
-```text
-.
-├── app/
-│   ├── ai/                 Local and optional remote explainers
-│   ├── analyzer/           Dataset loading, profiling, cleaning, and quality analysis
-│   ├── core/               App configuration, constants, exceptions, and logging
-│   ├── dataset_search/     Kaggle and Hugging Face search/download clients
-│   ├── ml/                 Task detection, recommendations, evaluation, and graph engine
-│   ├── nlp/                Keyword, domain, and text-similarity helpers
-│   ├── reports/            Report generation and HTML template
-│   ├── research/           Paper providers, ranking, trends, landscape, and gap analysis
-│   ├── storage/            SQLite repositories and dataset-version management
-│   └── ui/                 PySide6 pages, notebook editor, Node Editor, QSS, and assets
-├── backend/                FastAPI service for the browser-based web beta
-├── web/                    React, TypeScript, and Vite web client
-├── assets/                 README title and results-placeholder illustrations
-├── docs/                   Web deployment, evaluation, installer, release, and implementation notes
-├── evaluation/             Evaluation runners, metrics, and protocol (data manifest supplied separately)
-├── installer/              Inno Setup installer definition
-├── scripts/                Project utility scripts
-├── tests/                  Automated tests
-├── tools/                  Screenshot and documentation helpers
-├── .env.example            Example environment configuration
-├── Dataset Research.spec  PyInstaller build specification
-├── LICENSE                 MIT license
-├── pytest.ini              Test discovery configuration
-├── requirements.txt        Desktop application dependencies
-├── requirements-web.txt    Web API dependencies
-├── package.json            Root scripts for the web client
-├── requirements-build.txt  Windows packaging dependencies
-├── run.py                  Application launcher
-└── build_windows_installer.bat  Windows packaging entry point
-```
-
-The application creates a local `data/` workspace for databases, downloads, dataset versions, and evaluation artifacts. That runtime data is intentionally excluded from the repository.
-
-## Tech Stack
-
-<div>
-  <img alt="Python" src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white" />
-  <img alt="PySide6" src="https://img.shields.io/badge/PySide6-41CD52?logo=qt&logoColor=white" />
-  <img alt="pandas" src="https://img.shields.io/badge/pandas-150458?logo=pandas&logoColor=white" />
-  <img alt="NumPy" src="https://img.shields.io/badge/NumPy-013243?logo=numpy&logoColor=white" />
-  <img alt="scikit-learn" src="https://img.shields.io/badge/scikit--learn-F7931E?logo=scikitlearn&logoColor=white" />
-  <img alt="SciPy" src="https://img.shields.io/badge/SciPy-8CAAE6?logo=scipy&logoColor=white" />
-  <img alt="PyArrow" src="https://img.shields.io/badge/PyArrow-4A90D9?logo=apache&logoColor=white" />
-  <img alt="Matplotlib" src="https://img.shields.io/badge/Matplotlib-11557C?logo=plotly&logoColor=white" />
-  <img alt="httpx" src="https://img.shields.io/badge/httpx-2563EB?logo=python&logoColor=white" />
-  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" />
-  <img alt="React" src="https://img.shields.io/badge/React-149ECA?logo=react&logoColor=white" />
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" />
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white" />
-  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white" />
-</div>
-
-The desktop dependency list also includes `python-dotenv`, `Jinja2`, `openpyxl`, and `xlrd`. The web API has its own pinned dependency list in `requirements-web.txt`; the browser client dependencies are managed by `web/package-lock.json`. `pytest`, Pillow, and PyInstaller are included in the project requirement files for development or packaging workflows. Dependency versions in `requirements.txt` are not pinned.
-
-## Installation
-
-The steps below use Windows PowerShell, matching the repository's documented Windows installer workflow.
+> Requires Windows 10/11 and Python. These commands use PowerShell.
 
 ```powershell
 git clone https://github.com/NezzyGremory/Dataset-Research.git
@@ -176,9 +132,7 @@ python -m pip install -r requirements.txt
 python run.py
 ```
 
-<!-- ISI: confirm and state the officially supported Python version range. The requirements file does not pin a Python version. -->
-
-If PowerShell blocks virtual-environment activation, call its interpreter directly:
+If PowerShell blocks activation, call the environment's interpreter directly:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -186,144 +140,205 @@ If PowerShell blocks virtual-environment activation, call its interpreter direct
 ```
 
 <details>
-  <summary>Build the Windows installer</summary>
+  <summary><b>🌐 Run the web beta</b></summary>
+  <br />
 
-  The installer documentation lists Windows 10 or 11 (64-bit), Python, a project virtual environment, and Inno Setup 6 as prerequisites.
+  Start the API:
+
+  ```powershell
+  python -m pip install -r requirements-web.txt
+  python -m uvicorn backend.web_api:app --host 127.0.0.1 --port 8000
+  ```
+
+  In a second terminal, start the client:
+
+  ```powershell
+  npm ci --prefix web
+  npm run dev
+  ```
+
+  The web beta accepts CSV files up to **10 MB** and has no sign-in. Uploaded files are deleted from temporary storage after each request. The Node Editor, notebooks, version history, Vision Intelligence, and Tanya DORA are desktop-only. See [`docs/web_deployment.md`](docs/web_deployment.md) for deployment.
+</details>
+
+<details>
+  <summary><b>📦 Build the Windows installer</b></summary>
+  <br />
+
+  Requires Inno Setup 6.
 
   ```powershell
   .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
   .\build_windows_installer.bat
   ```
 
-  Build output is written under `hasil_compile/`. See [`docs/WINDOWS_INSTALLER.md`](docs/WINDOWS_INSTALLER.md) for packaging and data-location details.
+  Output is written to `hasil_compile/`. See [`docs/WINDOWS_INSTALLER.md`](docs/WINDOWS_INSTALLER.md).
 </details>
 
-## Usage
+<details>
+  <summary><b>✅ Run tests and evaluation</b></summary>
+  <br />
 
-### Run the web beta locally
+  ```powershell
+  python -m pytest tests/ -v
+  python -m evaluation.run --only all --offline --dev --quick
+  ```
 
-Start the API from the repository root:
+  The evaluation runner needs its manifest and local datasets, which are not in the repository. A module that is skipped or fails is not a score of zero.
+</details>
 
-```powershell
-python -m pip install -r requirements-web.txt
-python -m uvicorn backend.web_api:app --host 127.0.0.1 --port 8000
-```
+---
 
-In a second terminal, start the web client:
-
-```powershell
-npm ci --prefix web
-npm run dev
-```
-
-Open the local URL printed by Vite. The default web API address is `http://127.0.0.1:8000`; set `VITE_API_URL` in `web/.env` when using a different API address. The web beta currently accepts CSV files up to 10 MB. For deployment, follow [`docs/web_deployment.md`](docs/web_deployment.md).
-
-### Open the desktop application
-
-```powershell
-python run.py
-```
-
-The command starts the DORA desktop workspace. From there, choose a dataset, inspect its profile, and continue into analysis, ML workflows, or academic research.
-
-### Run the optional evaluation workflow
-
-The evaluation runner requires its manifest and relevant local datasets/labels. These inputs are not bundled in the Git repository. With the manifest available, download the DEV split and run a quick offline pass against the local cache:
-
-```powershell
-python -m evaluation.download_datasets --dev
-python -m evaluation.run --only all --dev --quick --offline
-```
-
-Example downloader output (the dataset count depends on the supplied manifest):
-
-```text
-Split DEV: <N> dataset; SHA-256 dicatat.
-```
-
-The evaluation runner writes a JSON report under `data/evaluation/results/`. Modules can report `SELESAI`, `TIDAK DIJALANKAN`, or `GAGAL` depending on available inputs; skipped or failed components must not be interpreted as a zero score. See [`docs/EVALUATION_PROTOCOL.md`](docs/EVALUATION_PROTOCOL.md) before citing benchmark results.
-
-## Workflow
+## 🔄 Workflow
 
 ```mermaid
 flowchart LR
-    A[Upload a dataset or search a provider] --> B[Load and normalize the table]
-    B --> C[Profile data and review quality]
-    C --> D[Clean data or create a dataset version]
-    D --> E[Detect task and review ML methods]
-    E --> F[Evaluate a model or run a node workflow]
-    D --> G[Build a research query]
-    G --> H[Search academic providers]
-    H --> I[Deduplicate and rank papers]
-    I --> J[Review trends, landscape, and gap candidates]
-    F --> K[Generate a report]
+    A([📂 Upload or search a dataset]) --> B[Load & normalize]
+    B --> C[🔍 Profile & quality review]
+    C --> D[🧹 Clean / version]
+    D --> E[🧠 Detect task & methods]
+    E --> F[⚙️ Evaluate model / run node workflow]
+    D --> G[🔎 Build research query]
+    G --> H[📚 Search academic providers]
+    H --> I[Deduplicate & rank]
+    I --> J[📈 Trends, landscape & gaps]
+    F --> K([📝 Generate report])
     J --> K
+
+    classDef io fill:#2563EB,stroke:#1E3A8A,color:#fff
+    classDef step fill:#0F1D3D,stroke:#6366F1,color:#E2E8F0
+    class A,K io
+    class B,C,D,E,F,G,H,I,J step
 ```
 
-The diagram describes available application paths. Provider coverage, dataset suitability, model quality, and research-gap candidates depend on the selected inputs and should be reviewed by the researcher.
+Results depend on your inputs. Provider coverage, dataset suitability, model quality, and research-gap candidates all need your review.
 
-## Results and Analysis
+---
 
-The repository contains analysis and evaluation code, but no published aggregate benchmark report or fixed dataset. No accuracy, ranking, performance, or research-gap score is asserted here.
-
-| Area | What the project computes or presents | Quantitative result in the repository |
-| --- | --- | --- |
-| Dataset analysis | Profiles, quality indicators, missing-value and duplicate checks, outlier/correlation views | No fixed dataset-level result; input-dependent |
-| ML workflows | Task/target candidates, method suggestions, and available model metrics | No benchmark score published in this README |
-| Academic research | Provider results, paper ranking, landscape/trend summaries, and gap candidates | Live/provider-dependent; no human-labeled aggregate result published here |
-| Evaluation package | Reproducibility-oriented evaluation reports for configured datasets and labels | Local reports are generated at runtime and are not versioned |
+## 🧰 Tech Stack
 
 <p align="center">
-  <img src="assets/results-placeholder.svg" alt="Placeholder for a future chart based on verified, reproducible evaluation results" width="760" />
+  <a href="https://skillicons.dev"><img src="https://skillicons.dev/icons?i=python,qt,sklearn,fastapi,react,ts,vite,sqlite,mysql&perline=9" alt="Python, Qt, scikit-learn, FastAPI, React, TypeScript, Vite, SQLite, MySQL" /></a>
 </p>
 
-<!-- ISI: replace the placeholder chart only after committing or linking a reproducible evaluation report with dataset provenance, split, sample size, and uncertainty. -->
+| Layer | Tools |
+| --- | --- |
+| Desktop UI | PySide6 (Qt 6), custom QSS |
+| Data & stats | pandas, NumPy, SciPy, PyArrow, matplotlib |
+| Machine learning | scikit-learn, OpenCV DNN (MobileNetV2) |
+| AI assistant | Ollama, SQLite FTS5, optional LoRA/QLoRA stack |
+| Research | httpx clients for OpenAlex, Crossref, Semantic Scholar, Europe PMC, OpenAIRE |
+| Reports | Jinja2 HTML templates |
+| Web beta | FastAPI, Uvicorn, React, TypeScript, Vite |
+| Storage | SQLite (desktop), MySQL (optional telemetry API) |
+| Packaging | PyInstaller, Inno Setup |
 
-## Roadmap
+---
 
-### Available in the source
+## 🗂️ Project Structure
 
-- [x] Local tabular-data loading, profiling, cleaning, and quality review
-- [x] Dataset discovery through Kaggle and Hugging Face
-- [x] ML task detection, recommendations, evaluation, and visual node workflows
-- [x] Academic paper discovery, ranking, trend/landscape analysis, and gap candidates
-- [x] Report generation and a separate evaluation runner
-- [x] Browser-based web beta for dataset analysis, cleaning, dataset search, and literature exploration
+```text
+.
+├── app/
+│   ├── ai/              Tanya DORA: LLM manager, knowledge base, RAG, tool calling, fine-tuning
+│   ├── analyzer/        Dataset loading, profiling, cleaning, quality analysis
+│   ├── core/            Configuration, constants, exceptions, logging
+│   ├── dataset_search/  Kaggle and Hugging Face clients
+│   ├── ml/              Task detection, recommendations, evaluation, graph engine
+│   ├── nlp/             Keyword, domain, and text-similarity helpers
+│   ├── reports/         Report builder and HTML template
+│   ├── research/        Paper providers, ranking, trends, landscape, gaps
+│   ├── storage/         SQLite repositories and dataset versioning
+│   ├── vision/          Image/video analysis, MobileNetV2 classifier
+│   └── ui/              PySide6 pages, Node Editor, notebook editor, QSS, assets
+├── backend/             FastAPI services (web beta API and telemetry)
+├── web/                 React + TypeScript + Vite client
+├── evaluation/          Evaluation runners, metrics, protocol
+├── docs/                Guides, architecture notes, audits
+├── tests/               Automated tests
+├── installer/           Inno Setup definition
+└── run.py               Application launcher
+```
 
-### Follow-up documentation and evaluation
+DORA creates a local `data/` folder for databases, downloads, dataset versions, and evaluation output. That folder is not part of the repository.
 
-- [ ] Publish reproducible quantitative results after the required benchmark inputs and human labels are prepared
-- [ ] Confirm the project's official maintenance status and Python support range
-- [ ] Add a fixed dataset card only if the repository begins distributing a canonical dataset
+---
 
-<!-- ISI: replace or extend these follow-up items with the maintainers' confirmed priorities. -->
+## 📖 Documentation
 
-## Contributing
+| Guide | What it covers |
+| --- | --- |
+| [User guide](docs/dora_user_guide.md) | Tasks, targets, validation, file formats |
+| [Architecture](docs/dora_architecture.md) | How the modules fit together |
+| [Vision Intelligence](docs/vision_intelligence_user_guide.md) | Image and video analysis |
+| [Tanya DORA](docs/tanya_dora/architecture.md) | Local assistant, RAG, fine-tuning |
+| [Evaluation protocol](docs/EVALUATION_PROTOCOL.md) | How to run and read evaluations |
+| [Web deployment](docs/web_deployment.md) | API endpoints and hosting |
+| [Implementation status](docs/dora_implementation_status.md) | What is built and its limits |
 
-Contributions are welcome. For a change:
+---
 
-1. Open an issue or discussion describing the problem or proposed improvement.
-2. Create a focused branch and keep changes scoped to the relevant application area.
-3. Add or update tests for behavior changes, and run the checks relevant to the change.
-4. Open a pull request with a short summary and verification notes.
+## 🗺️ Roadmap
 
-Do not include private datasets, generated evaluation results, credentials, or `.env` files in a contribution.
+- [x] Load, profile, clean, and version tabular data
+- [x] Search datasets on Kaggle and Hugging Face
+- [x] Detect ML tasks, recommend methods, and run visual node workflows
+- [x] Discover and rank papers, and suggest research-gap candidates
+- [x] Analyze image and video datasets with Vision Intelligence
+- [x] Chat with the local Tanya DORA assistant over a knowledge base
+- [x] Web beta for analysis, cleaning, and literature search
+- [ ] Publish reproducible benchmark results
+- [ ] Confirm the officially supported Python version range
 
-## License
+---
 
-This project is licensed under the [MIT License](LICENSE). Third-party packages, dataset providers, and academic-data services may have their own terms and licenses.
+## 🤝 Contributing
 
-## Contact
+1. Open an issue that describes the problem or idea.
+2. Create a focused branch.
+3. Add or update tests and run `python -m pytest tests/ -v`.
+4. Open a pull request with a short summary and how you checked it.
 
-- **Author:** Abdul muhis
-- **Project repository:** [NezzyGremory/Dataset-Research](https://github.com/NezzyGremory/Dataset-Research)
-- **Author profile:** Not listed in the repository. <!-- ISI: add the author's confirmed GitHub profile URL. -->
-- **Other contact:** Not listed. <!-- ISI: add an email, website, or ORCID if desired. -->
+> [!WARNING]
+> Do not commit private datasets, evaluation output, credentials, or `.env` files.
 
-## Support
+<a href="https://github.com/NezzyGremory/Dataset-Research/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=NezzyGremory/Dataset-Research" alt="Contributors" />
+</a>
+
+---
+
+## 👤 Author
 
 <div align="center">
-  <p>If DORA is useful to your work, consider giving the repository a star.</p>
-  <a href="https://github.com/NezzyGremory/Dataset-Research/stargazers"><img alt="Star Dataset-Research on GitHub" src="https://img.shields.io/github/stars/NezzyGremory/Dataset-Research?style=for-the-badge&logo=github&color=2563EB" /></a>
-  <p><sub>Use results responsibly, cite original data and papers, and share reproducible improvements.</sub></p>
+
+<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3000&pause=1500&color=A78BFA&center=true&vCenter=true&width=500&height=50&lines=Abdul+Muhis" alt="Abdul Muhis" />
+
+**Abdul Muhis** · Creator & maintainer of DORA
+
+<a href="https://github.com/NezzyGremory"><img alt="GitHub: NezzyGremory" src="https://img.shields.io/badge/GitHub-NezzyGremory-181717?logo=github&logoColor=white&style=for-the-badge" /></a>
+<a href="https://github.com/NezzyGremory/Dataset-Research"><img alt="Repository" src="https://img.shields.io/badge/Repo-Dataset--Research-2563EB?logo=github&logoColor=white&style=for-the-badge" /></a>
+
+</div>
+
+---
+
+## 📄 License
+
+Released under the [MIT License](LICENSE). © Abdul Muhis.
+Third-party packages, dataset providers, and academic-data services have their own terms.
+
+---
+
+<div align="center">
+
+### ⭐ Support
+
+If DORA helps your work, give the repository a star.
+
+<a href="https://github.com/NezzyGremory/Dataset-Research/stargazers"><img alt="Star Dataset-Research" src="https://img.shields.io/github/stars/NezzyGremory/Dataset-Research?style=for-the-badge&logo=github&color=2563EB" /></a>
+
+<sub>Cite the original data and papers, and share improvements others can reproduce.</sub>
+
+<img src="https://capsule-render.vercel.app/api?type=waving&height=110&color=0:7C3AED,50:2563EB,100:071426&section=footer&animation=twinkling" width="100%" alt="" />
+
 </div>
