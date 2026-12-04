@@ -1,11 +1,10 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&height=120&color=0:071426,50:2563EB,100:7C3AED&section=header&animation=twinkling" width="100%" alt="" />
 
 <img src="assets/title.svg" alt="DORA: Data Overview Research & Assistant" width="100%" />
 
 <a href="https://github.com/NezzyGremory/Dataset-Research">
-  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=22&duration=2800&pause=900&color=38BDF8&center=true&vCenter=true&multiline=false&width=780&height=48&lines=%F0%9F%93%82+Explore+and+clean+tabular+data;%F0%9F%A7%A0+Build+and+evaluate+ML+workflows;%F0%9F%91%81%EF%B8%8F+Analyze+image+and+video+datasets;%F0%9F%93%9A+Connect+data+to+academic+literature;%F0%9F%92%AC+Ask+DORA+%E2%80%94+a+local+RAG+assistant" alt="Explore data · Build ML workflows · Analyze images · Discover literature · Ask DORA" />
+  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=22&duration=2800&pause=900&color=B7791F&center=true&vCenter=true&multiline=false&width=780&height=48&lines=%F0%9F%93%82+Explore+and+clean+tabular+data;%F0%9F%A7%A0+Build+and+evaluate+ML+workflows;%F0%9F%91%81%EF%B8%8F+Analyze+image+and+video+datasets;%F0%9F%93%9A+Connect+data+to+academic+literature;%F0%9F%92%AC+Ask+DORA%2C+a+local+RAG+assistant" alt="Explore data · Build ML workflows · Analyze images · Discover literature · Ask DORA" />
 </a>
 
 <br />
@@ -339,6 +338,5 @@ If DORA helps your work, give the repository a star.
 
 <sub>Cite the original data and papers, and share improvements others can reproduce.</sub>
 
-<img src="https://capsule-render.vercel.app/api?type=waving&height=110&color=0:7C3AED,50:2563EB,100:071426&section=footer&animation=twinkling" width="100%" alt="" />
 
 </div>
