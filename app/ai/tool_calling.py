@@ -6,7 +6,7 @@ import json
 import math
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +111,23 @@ class DoraToolRegistry:
 
     def has_tools(self) -> bool:
         return bool(self._tools)
+
+    def has_tool(self, name: str) -> bool:
+        return str(name or "").strip() in self._tools
+
+    def with_handler(
+        self,
+        name: str,
+        handler: Callable[[dict[str, Any]], Any],
+    ) -> "DoraToolRegistry":
+        """Return a copy whose ``name`` tool runs ``handler``; schema is unchanged."""
+        normalized_name = str(name or "").strip()
+        if normalized_name not in self._tools:
+            raise ValueError(f"Tool '{normalized_name}' is not registered.")
+        copy = DoraToolRegistry()
+        copy._tools = dict(self._tools)
+        copy._tools[normalized_name] = replace(self._tools[normalized_name], handler=handler)
+        return copy
 
     def execute(self, name: str, arguments: Mapping[str, Any] | None) -> ToolExecution:
         normalized_name = str(name or "").strip()
@@ -280,7 +297,11 @@ def build_dora_tool_registry(
                 raise ValueError("Query pencarian DKB tidak boleh kosong.")
             category = str(arguments.get("category") or "").strip() or None
             limit = max(1, min(int(arguments.get("limit", 3)), 5))
-            results = knowledge_base.search(query, category=category, limit=limit)
+            smart_search = getattr(knowledge_base, "search_smart", None)
+            if callable(smart_search):
+                results, _mode = smart_search(query, category=category, limit=limit)
+            else:
+                results = knowledge_base.search(query, category=category, limit=limit)
             return {
                 "query": query,
                 "result_count": len(results),

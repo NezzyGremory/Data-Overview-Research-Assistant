@@ -16,6 +16,13 @@ from pathlib import Path
 from typing import Any, Mapping
 from uuid import uuid4
 
+from app.ai.retrieval_text import (
+    AnalyzedQuery,
+    analyze_query,
+    combine_scores,
+    score_passage,
+)
+
 
 class KnowledgeBaseError(RuntimeError):
     """Raised when a document cannot be safely imported or indexed."""
@@ -253,6 +260,9 @@ class DoraKnowledgeBase:
 
                 CREATE INDEX IF NOT EXISTS idx_knowledge_embeddings_model
                 ON knowledge_embeddings(embedding_model, document_id, chunk_index);
+
+                CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_vocab
+                USING fts5vocab('knowledge_chunks', 'row');
                 """
             )
             connection.commit()
@@ -398,6 +408,10 @@ class DoraKnowledgeBase:
         finally:
             connection.close()
 
+    def analyze_query(self, query: str) -> AnalyzedQuery:
+        """Stopwords, stems, bilingual synonyms and typo fixes against the index."""
+        return analyze_query(query, vocabulary_lookup=self._vocabulary_for_letter)
+
     def search(
         self,
         query: str,
@@ -405,13 +419,110 @@ class DoraKnowledgeBase:
         category: str | None = None,
         limit: int = 10,
     ) -> tuple[KnowledgeSearchResult, ...]:
-        terms = re.findall(r"[\w]+", str(query or ""), flags=re.UNICODE)
-        if not terms:
-            return ()
-        normalized_category = self._normalize_category(category) if category else None
-        safe_query = " OR ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in terms)
-        safe_limit = max(1, min(int(limit), 100))
+        """Keyword search over an expanded, LLM-free query, reranked by concept coverage.
 
+        Unlike :meth:`search_smart`, it keeps every passage that matches at
+        least one query concept (no relative-score cut-off), so it is suitable
+        for list filtering as well as retrieval.
+        """
+        results, _mode = self.search_smart(
+            query,
+            category=category,
+            limit=limit,
+            candidate_limit=max(int(limit), 60),
+            min_relative_score=0.0,
+        )
+        return results
+
+    def search_smart(
+        self,
+        query: str,
+        *,
+        category: str | None = None,
+        limit: int = 5,
+        query_embedding: Any = None,
+        embedding_model: str | None = None,
+        candidate_limit: int = 60,
+        min_relative_score: float = 0.45,
+    ) -> tuple[tuple[KnowledgeSearchResult, ...], str]:
+        """Multi-stage retrieval that never calls a language model.
+
+        1. Query analysis: stopwords, light stemming, bilingual synonyms, typo
+           correction against the indexed vocabulary.
+        2. Candidates: BM25 over the expanded query, plus (optionally) exact
+           cosine over stored embeddings; fused with reciprocal-rank fusion.
+        3. Rerank: IDF-weighted concept coverage, term proximity, title match,
+           phrase match and verification status.
+        4. Filter: drop passages that match no query concept (unless they are
+           a top semantic hit) and passages far below the best score.
+
+        Returns ``(results, retrieval_mode)``. An incomplete or mismatched
+        embedding index degrades to lexical retrieval instead of failing.
+        """
+        analyzed = self.analyze_query(query)
+        if analyzed.is_empty:
+            return (), "smart_lexical"
+        normalized_category = self._normalize_category(category) if category else None
+        safe_limit = max(1, min(int(limit), 100))
+        safe_candidates = max(safe_limit, min(int(candidate_limit), 100))
+
+        lexical = self._fts_search(analyzed.fts_expression(), normalized_category, safe_candidates)
+        mode = "smart_lexical"
+        dense: list[KnowledgeSearchResult] = []
+        model_name = str(embedding_model or "").strip()
+        if query_embedding is not None and model_name:
+            try:
+                dense = list(
+                    self._dense_search(query_embedding, model_name, normalized_category, safe_candidates)
+                )
+                mode = "smart_hybrid"
+            except (KnowledgeBaseError, ValueError):
+                mode = "smart_lexical_embedding_fallback"
+
+        lexical_rank = {result.chunk_id: index + 1 for index, result in enumerate(lexical)}
+        dense_rank = {result.chunk_id: index + 1 for index, result in enumerate(dense)}
+        by_chunk_id = {result.chunk_id: result for result in (*dense, *lexical)}
+        if not by_chunk_id:
+            return (), mode
+
+        fused: dict[int, float] = {}
+        for chunk_id in by_chunk_id:
+            score = 0.0
+            if chunk_id in lexical_rank:
+                score += (0.5 if dense else 1.0) / (60 + lexical_rank[chunk_id])
+            if chunk_id in dense_rank:
+                score += 0.5 / (60 + dense_rank[chunk_id])
+            fused[chunk_id] = score
+        top_fused = max(fused.values()) or 1.0
+
+        idf = self._term_idf(analyzed)
+        reranked: list[tuple[float, KnowledgeSearchResult]] = []
+        for chunk_id, result in by_chunk_id.items():
+            features = score_passage(analyzed, result.text, result.title, idf)
+            semantic_hit = dense_rank.get(chunk_id, 10**9) <= safe_limit
+            if features.coverage <= 0 and not semantic_hit:
+                continue
+            final = combine_scores(
+                fused[chunk_id] / top_fused,
+                features,
+                verified=result.verification_status == "VERIFIED",
+            )
+            reranked.append((final, replace(result, relevance_score=round(final, 6))))
+        if not reranked:
+            return (), mode
+        reranked.sort(key=lambda item: (-item[0], item[1].title.casefold(), item[1].chunk_index))
+        best = reranked[0][0]
+        kept = [result for score, result in reranked if score >= best * float(min_relative_score)]
+        return tuple(kept[:safe_limit]), mode
+
+    def _fts_search(
+        self,
+        match_expression: str,
+        normalized_category: str | None,
+        limit: int,
+    ) -> tuple[KnowledgeSearchResult, ...]:
+        if not match_expression:
+            return ()
         connection = self._connect()
         try:
             rows = connection.execute(
@@ -429,11 +540,55 @@ class DoraKnowledgeBase:
                 ORDER BY rank_score ASC, d.title COLLATE NOCASE, k.chunk_index
                 LIMIT ?
                 """,
-                (safe_query, normalized_category, normalized_category, safe_limit),
+                (match_expression, normalized_category, normalized_category, int(limit)),
             ).fetchall()
             return tuple(_search_result_from_row(row) for row in rows)
         finally:
             connection.close()
+
+    def _vocabulary_for_letter(self, letter: str) -> dict[str, int]:
+        """Indexed terms starting with ``letter`` and their chunk counts."""
+        letter = str(letter or "")[:1]
+        if not letter:
+            return {}
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "SELECT term, doc FROM knowledge_vocab WHERE term >= ? AND term < ? LIMIT 50000",
+                (letter, chr(ord(letter) + 1)),
+            ).fetchall()
+        except sqlite3.Error:
+            return {}
+        finally:
+            connection.close()
+        return {str(row["term"]): int(row["doc"]) for row in rows}
+
+    def _term_idf(self, analyzed: AnalyzedQuery) -> dict[str, float]:
+        terms = sorted(analyzed.all_terms())
+        if not terms:
+            return {}
+        connection = self._connect()
+        try:
+            total = connection.execute("SELECT count(*) FROM knowledge_chunks").fetchone()[0] or 0
+            placeholders = ",".join("?" for _ in terms)
+            rows = connection.execute(
+                f"SELECT term, doc FROM knowledge_vocab WHERE term IN ({placeholders})",
+                tuple(terms),
+            ).fetchall()
+        except sqlite3.Error:
+            return {}
+        finally:
+            connection.close()
+        counts = {str(row["term"]): int(row["doc"]) for row in rows}
+        idf: dict[str, float] = {}
+        for term in terms:
+            df = counts.get(term, 0)
+            if df == 0:
+                # A term absent from the whole corpus cannot discriminate; keep it light.
+                idf[term] = 0.2
+            else:
+                idf[term] = math.log(1 + (total - df + 0.5) / (df + 0.5))
+        return idf
 
     def get_chunks(self, document_id: str) -> tuple[KnowledgeChunk, ...]:
         connection = self._connect()
@@ -580,6 +735,38 @@ class DoraKnowledgeBase:
         safe_limit = max(1, min(int(limit), 100))
         safe_candidates = max(safe_limit, min(int(candidate_limit), 100))
 
+        semantic_results = list(
+            self._dense_search(query_vector, model_name, normalized_category, safe_candidates)
+        )
+        if not semantic_results:
+            return ()
+
+        keyword_results = self.search(query, category=normalized_category, limit=safe_candidates)
+        semantic_rank = {result.chunk_id: index + 1 for index, result in enumerate(semantic_results)}
+        keyword_rank = {result.chunk_id: index + 1 for index, result in enumerate(keyword_results)}
+        by_chunk_id = {result.chunk_id: result for result in (*semantic_results, *keyword_results)}
+        fused: list[KnowledgeSearchResult] = []
+        for chunk_id, result in by_chunk_id.items():
+            score = 0.0
+            if chunk_id in semantic_rank:
+                score += semantic_weight / (60 + semantic_rank[chunk_id])
+            if chunk_id in keyword_rank:
+                score += (1 - semantic_weight) / (60 + keyword_rank[chunk_id])
+            fused.append(replace(result, relevance_score=score))
+        fused.sort(key=lambda result: (-result.relevance_score, result.title.casefold(), result.chunk_index))
+        return tuple(fused[:safe_limit])
+
+    def _dense_search(
+        self,
+        query_embedding: Any,
+        model_name: str,
+        normalized_category: str | None,
+        limit: int,
+    ) -> tuple[KnowledgeSearchResult, ...]:
+        """Exact cosine ranking over stored vectors, vectorised with NumPy."""
+        import numpy as np
+
+        query_vector = _normalize_vector(query_embedding)
         connection = self._connect()
         try:
             rows = connection.execute(
@@ -611,39 +798,31 @@ class DoraKnowledgeBase:
             raise KnowledgeBaseError(
                 f"Embedding index for '{model_name}' is incomplete ({missing_count:,} chunk(s) missing)."
             )
-
-        semantic_results: list[KnowledgeSearchResult] = []
-        for row in rows:
-            dimensions = int(row["dimensions"])
-            if dimensions != len(query_vector):
+        dimension = len(query_vector)
+        matrix = np.empty((len(rows), dimension), dtype=np.float32)
+        for index, row in enumerate(rows):
+            if int(row["dimensions"]) != dimension:
                 raise KnowledgeBaseError(
                     "Query and stored embedding dimensions do not match. Re-index with the same model."
                 )
             packed = bytes(row["vector"])
-            if len(packed) != dimensions * 4:
+            if len(packed) != dimension * 4:
                 raise KnowledgeBaseError("Stored embedding data is corrupt or has an invalid size.")
-            vector = struct.unpack(f"<{dimensions}f", packed)
-            score = _cosine_similarity(query_vector, vector)
-            semantic_results.append(_search_result_from_embedding_row(row, score))
-        semantic_results.sort(
+            matrix[index] = np.frombuffer(packed, dtype="<f4")
+        query_array = np.asarray(query_vector, dtype=np.float64)
+        query_norm = float(np.linalg.norm(query_array))
+        row_norms = np.linalg.norm(matrix.astype(np.float64), axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            scores = (matrix.astype(np.float64) @ query_array) / (row_norms * query_norm)
+        scores = np.where(np.isfinite(scores), scores, 0.0)
+        results = [
+            _search_result_from_embedding_row(row, float(score))
+            for row, score in zip(rows, scores)
+        ]
+        results.sort(
             key=lambda result: (-result.relevance_score, result.title.casefold(), result.chunk_index)
         )
-        semantic_results = semantic_results[:safe_candidates]
-
-        keyword_results = self.search(query, category=normalized_category, limit=safe_candidates)
-        semantic_rank = {result.chunk_id: index + 1 for index, result in enumerate(semantic_results)}
-        keyword_rank = {result.chunk_id: index + 1 for index, result in enumerate(keyword_results)}
-        by_chunk_id = {result.chunk_id: result for result in (*semantic_results, *keyword_results)}
-        fused: list[KnowledgeSearchResult] = []
-        for chunk_id, result in by_chunk_id.items():
-            score = 0.0
-            if chunk_id in semantic_rank:
-                score += semantic_weight / (60 + semantic_rank[chunk_id])
-            if chunk_id in keyword_rank:
-                score += (1 - semantic_weight) / (60 + keyword_rank[chunk_id])
-            fused.append(replace(result, relevance_score=score))
-        fused.sort(key=lambda result: (-result.relevance_score, result.title.casefold(), result.chunk_index))
-        return tuple(fused[:safe_limit])
+        return tuple(results[: max(1, int(limit))])
 
     def reindex_document(self, document_id: str) -> KnowledgeDocument:
         """Re-extract a managed source file while preserving its metadata."""
