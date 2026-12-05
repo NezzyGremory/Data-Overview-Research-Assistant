@@ -14,3 +14,4 @@ pytest
 Pillow
 opencv-python-headless
 PyInstaller
+statsmodels

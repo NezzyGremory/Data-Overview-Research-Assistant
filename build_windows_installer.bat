@@ -3,13 +3,13 @@ setlocal
 cd /d "%~dp0"
 
 set "PYTHON=.venv\Scripts\python.exe"
-set "APP_NAME=Data-Overview-Research-Assistant-v3.0.0"
+set "APP_NAME=Dataset Overview & Research Assistant v3.0.0"
 set "APP_EXE_NAME=DORA.exe"
 set "APP_VERSION=3.0.0"
-set "BUILD_DIR=build\installer-dora-v3.0.0"
+set "BUILD_DIR=build\installer-dora-v3.0.0-release"
 set "PAYLOAD_ROOT=hasil_compile\%APP_NAME%\payload"
 set "PAYLOAD_DIR=%PAYLOAD_ROOT%\DORA"
-set "INSTALLER=hasil_compile\Data-Overview-Research-Assistant-v3.0.0-Setup.exe"
+set "INSTALLER=hasil_compile\%APP_NAME%.exe"
 set "ISCC="
 
 if not exist "%PYTHON%" (
@@ -63,7 +63,7 @@ if not defined ISCC if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC=%P
 
 if not defined ISCC (
     echo [ERROR] Inno Setup 6 compiler ISCC.exe was not found.
-    echo The application files are available in %PAYLOAD_DIR%\
+    echo The application files are available in "%PAYLOAD_DIR%"
     exit /b 1
 )
 
@@ -75,7 +75,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo SUCCESS: %INSTALLER%
+echo SUCCESS: "%INSTALLER%"
 
 if defined SIGN_CERT_SHA1 (
     echo [INFO] SIGN_CERT_SHA1 is set. Sign the installer with the configured code-signing certificate after packaging.

@@ -57,16 +57,26 @@ class TestTanyaDoraPage(unittest.TestCase):
         self.addCleanup(cleanup_page)
         page.resize(1120, 760)
         page.show()
+        application.processEvents()
 
+        # Opening the page starts local test mode without contacting Ollama.
+        self.assertIsNone(page._model_thread)
+        self.assertIn("Mode uji lokal siap", page.model_status.text())
+        self.assertTrue(page.send_button.isEnabled())
+
+        # "Perbarui model" checks Ollama in the background and reports it as unavailable.
+        page.refresh_button.click()
         refresh_thread = page._model_thread
         self.assertIsNotNone(refresh_thread)
-        refresh_thread.wait(3000)
-        application.processEvents()
+        self.assertTrue(refresh_thread.wait(3000))
+        for _ in range(20):
+            application.processEvents()
 
         self.assertIn("Ollama tidak tersedia", page.model_status.text())
         self.assertEqual(page.model_combo.currentText(), "Tidak ada model lokal")
-        self.assertFalse(page.send_button.isEnabled())
-        self.assertFalse(page.online_research_checkbox.isChecked())
+        self.assertFalse(page.model_combo.isEnabled())
+        # Local test replies stay available without a model.
+        self.assertTrue(page.send_button.isEnabled())
         self.assertIn("Selamat datang di Tanya DORA", page.transcript.toPlainText())
         self.assertEqual(page.conversation_store.list_conversations(), ())
 

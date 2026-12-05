@@ -257,7 +257,7 @@ def test_screening_cache_key_is_specific_to_each_article_doi():
     first_key = ResearchPage._screening_metadata_key(first)
     second_key = ResearchPage._screening_metadata_key(second)
 
-    assert first_key.startswith("sinta-parser:v4|")
+    assert first_key.startswith("sinta-parser:v5|")
     assert first_key != second_key
     assert "doi:10.55123/insologi.v5i3.8104" in first_key
 
@@ -284,13 +284,24 @@ def test_sinta_status_labels_distinguish_lookup_outcomes():
     assert ResearchPage._sinta_status_label({
         "sinta_screening": {"status": "UNVERIFIED", "lookup_status": "RANK_UNAVAILABLE"}
     }) == "Peringkat Tidak Terbaca"
+    confirmed_paper = {"title": "Artikel contoh", "year": 2026}
+    confirmed_paper["sinta_screening"] = {
+        "status": "S2",
+        "lookup_status": "MANUALLY_CONFIRMED",
+        "rank": "S2",
+        "period_confirmed": True,
+        # Manual confirmations are tied to the article metadata they were made for.
+        "metadata_key": ResearchPage._screening_metadata_key(confirmed_paper),
+    }
+    assert ResearchPage._sinta_status_label(confirmed_paper) == "SINTA 2"
+    # Without the metadata key a manual confirmation must be re-checked.
     assert ResearchPage._sinta_status_label({
         "sinta_screening": {
             "status": "S2",
             "lookup_status": "MANUALLY_CONFIRMED",
             "rank": "S2",
         }
-    }) == "SINTA 2"
+    }) == "Perlu Diperiksa Ulang"
 
 
 def test_legacy_rank_without_verification_evidence_is_scheduled_for_recheck():

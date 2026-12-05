@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 project_root = Path(SPECPATH).resolve()
 ui_root = project_root / "app" / "ui"
 app_icon = ui_root / "assets" / "dataset_research.ico"
+version_info = project_root / "installer" / "dora_version_info.txt"
 
 runtime_datas = []
 for source in (ui_root / "assets").rglob("*"):
@@ -142,6 +143,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=[str(app_icon)],
+    version=str(version_info),
 )
 
 coll = COLLECT(

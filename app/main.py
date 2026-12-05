@@ -49,6 +49,14 @@ class _MainWindowModuleLoader(QObject):
         self.finished.emit(MainWindow, None)
 
 
+# Judul halaman berbahasa Indonesia yang diterjemahkan untuk Discord Rich Presence.
+_ENGLISH_PAGE_TITLES = {
+    "Tentang DORA": "About DORA",
+    "Bantuan": "Help",
+    "Pengaturan": "Settings",
+}
+
+
 class _StartupController(QObject):
     def __init__(self, app, splash):
         super().__init__(app)
@@ -79,9 +87,45 @@ class _StartupController(QObject):
             self.window.show()
             self.splash.close()
             self.splash.deleteLater()
+            self._start_discord_presence()
         except BaseException as error:
             traceback.print_exc()
             self.splash.show_startup_error(str(error))
+
+    def _start_discord_presence(self):
+        """Tampilkan halaman aktif DORA di Discord (opsional, via .env)."""
+        try:
+            from app.core.discord_presence import create_presence
+
+            self.presence = create_presence()
+        except Exception:
+            traceback.print_exc()
+            self.presence = None
+        if self.presence is None:
+            return
+
+        from PySide6.QtCore import QTimer
+
+        self._presence_key = object()
+        self._presence_timer = QTimer(self)
+        self._presence_timer.setInterval(3000)
+        self._presence_timer.timeout.connect(self._refresh_discord_presence)
+        self._presence_timer.start()
+        self.app.aboutToQuit.connect(self.presence.stop)
+        self._refresh_discord_presence()
+
+    def _refresh_discord_presence(self):
+        window = self.window
+        key = getattr(window, "_current_page_key", None)
+        if key == self._presence_key:
+            return
+        self._presence_key = key
+        titles = getattr(window, "_page_titles", {}) or {}
+        page_title = titles.get(key) or "Workspace"
+        page_title = _ENGLISH_PAGE_TITLES.get(page_title, page_title)
+        self.presence.update(
+            f"Viewing {page_title}", "Data Overview & Research Assistant"
+        )
 
 
 def _run_packaged_editor_command() -> int | None:

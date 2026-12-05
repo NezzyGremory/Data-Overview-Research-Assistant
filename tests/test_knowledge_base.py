@@ -4,8 +4,10 @@ import hashlib
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from app.ai.knowledge_base import (
     DoraKnowledgeBase,
@@ -272,11 +274,46 @@ average, and it can move when outliers are present. Quartiles summarize spread.
             with self.subTest(filename=filename):
                 source = self.root / filename
                 source.write_bytes(b"placeholder")
-                with self.assertRaisesRegex(KnowledgeBaseError, dependency):
-                    self.kb.import_document(
-                        source,
-                        KnowledgeDocumentMetadata(title=filename, category=category),
-                    )
+                module_name = "pymupdf" if dependency == "PyMuPDF" else "docx"
+                # Simulate an install without the optional parser, whatever this
+                # environment has: a None entry makes the import raise ImportError.
+                with mock.patch.dict(sys.modules, {module_name: None}):
+                    with self.assertRaisesRegex(KnowledgeBaseError, dependency):
+                        self.kb.import_document(
+                            source,
+                            KnowledgeDocumentMetadata(title=filename, category=category),
+                        )
+
+    def test_pdf_and_docx_are_indexed_when_parsers_are_installed(self):
+        try:
+            import pymupdf
+            from docx import Document
+        except ImportError:
+            self.skipTest("PyMuPDF and python-docx are not installed")
+
+        pdf_path = self.root / "paper.pdf"
+        with pymupdf.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((72, 72), "Imputasi median untuk nilai kosong pada data survei.")
+            pdf.save(str(pdf_path))
+        docx_path = self.root / "notes.docx"
+        document = Document()
+        document.add_paragraph("Validasi silang mencegah overfitting pada model klasifikasi.")
+        document.save(str(docx_path))
+
+        pdf_document = self.kb.import_document(
+            pdf_path, KnowledgeDocumentMetadata(title="Paper", category="academic_research")
+        )
+        docx_document = self.kb.import_document(
+            docx_path, KnowledgeDocumentMetadata(title="Notes", category="machine_learning")
+        )
+
+        self.assertEqual(pdf_document.status, "INDEXED")
+        self.assertEqual(docx_document.status, "INDEXED")
+        pdf_hit = self.kb.search("imputasi median")[0]
+        self.assertEqual(pdf_hit.document_id, pdf_document.document_id)
+        self.assertEqual(pdf_hit.page_or_section, "Page 1")
+        self.assertEqual(self.kb.search("validasi silang")[0].document_id, docx_document.document_id)
 
 
 if __name__ == "__main__":
