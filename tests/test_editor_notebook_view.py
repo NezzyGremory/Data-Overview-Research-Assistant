@@ -66,3 +66,54 @@ def test_no_horizontal_overflow_when_narrow(page, width):
         inner = scroll.widget()
         if scroll.isVisible() and inner is not None:
             assert inner.minimumSizeHint().width() <= scroll.viewport().width() + 2
+
+
+def _key(page, key, text="", modifiers=None):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(page.cells_host, key, modifiers or Qt.NoModifier)
+    _pump()
+
+
+def test_command_mode_insert_delete_and_undo(page):
+    from PySide6.QtCore import Qt
+
+    page._enter_command_mode()
+    _pump()
+    assert page._mode == "command"
+    before = len(page._steps)
+    _key(page, Qt.Key_B)
+    assert len(page._steps) == before + 1
+    assert page._selected_step == 1
+    _key(page, Qt.Key_D)
+    _key(page, Qt.Key_D)
+    assert len(page._steps) == before
+    _key(page, Qt.Key_Z)
+    assert len(page._steps) == before + 1
+    assert len(page._cells) == len(page._steps)
+    _key(page, Qt.Key_M)
+    assert page._steps[page._selected_step].get("cell_type") == "markdown"
+
+
+def test_running_a_cell_keeps_outputs_in_order(page):
+    import time
+
+    page._on_cell_select(page._steps[0])
+    _pump()
+    page.code_editor.setPlainText("print('satu')\ndisplay(df.shape)\nprint('dua')\n7 * 6")
+    page._execute_code()
+    deadline = time.monotonic() + 60
+    step = page._steps[0]
+    while time.monotonic() < deadline:
+        _pump()
+        if step.get("notebook_outputs") and not page._kernel_busy and not page._execution_queue:
+            break
+        time.sleep(0.05)
+    outputs = step.get("notebook_outputs") or []
+    kinds = [item["output_type"] for item in outputs]
+    assert kinds[:3] == ["stream", "display_data", "stream"]
+    assert kinds[-1] == "execute_result"
+    assert outputs[-1]["data"]["text/plain"] == "42"
+    assert page._cells[0].counter.text() == "[1]:"
+    page._shutdown_kernel()

@@ -12,12 +12,15 @@ import re
 import shlex
 import sys
 import sysconfig
+import time
 import uuid
 from pathlib import Path
 
 from app.ui.notebook_cells import (
+    PROMPT_WIDTH,
     FlowLayout,
     NotebookCellWidget,
+    notebook_icon,
 )
 from app.ui.scale import logical_width, ui_px
 
@@ -28,9 +31,11 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     QRect,
     QRegularExpression,
+    QSize,
     Signal,
     Slot,
     QStandardPaths,
+    QStringListModel,
     QTimer,
     Qt,
 )
@@ -38,17 +43,22 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QImage,
+    QKeySequence,
     QPixmap,
     QPainter,
+    QShortcut,
     QSyntaxHighlighter,
     QTextCharFormat,
     QTextCursor,
+    QTextDocument,
     QTextFormat,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
     QComboBox,
+    QCompleter,
+    QToolTip,
     QFrame,
     QFileDialog,
     QGraphicsOpacityEffect,
@@ -119,11 +129,21 @@ class PythonCodeHighlighter(QSyntaxHighlighter):
 
 
 class PythonCodeEditor(QPlainTextEdit):
+    """Cell editor with Jupyter keyboard behaviour."""
+
     runRequested = Signal()
     runAndAdvanceRequested = Signal()
+    runAndInsertRequested = Signal()
+    escapeRequested = Signal()
+    navigateRequested = Signal(int)          # -1: previous cell, +1: next cell
+    completionRequested = Signal(str)        # text before the cursor
+    inspectRequested = Signal(str)           # text before the cursor
+
+    PAIRS = {"(": ")", "[": "]", "{": "}", '"': '"', "'": "'"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._line_numbers_visible = True
         self.line_number_area = CodeLineNumberArea(self)
         self.line_number_area.setObjectName("editorAnalysisLineNumberArea")
         self.blockCountChanged.connect(self._update_line_number_width)
@@ -131,8 +151,27 @@ class PythonCodeEditor(QPlainTextEdit):
         self.cursorPositionChanged.connect(self._highlight_current_line)
         self._update_line_number_width()
         self._highlight_current_line()
+        self._completion_model = QStringListModel(self)
+        self.completer = QCompleter(self._completion_model, self)
+        self.completer.setWidget(self)
+        self.completer.setCompletionMode(QCompleter.PopupCompletion)
+        self.completer.setCaseSensitivity(Qt.CaseSensitive)
+        self.completer.setMaxVisibleItems(12)
+        self.completer.activated[str].connect(self._insert_completion)
+        self.completer.popup().setObjectName("notebookCompletionPopup")
+
+    # -- line numbers -------------------------------------------------------
+    def set_line_numbers_visible(self, visible: bool):
+        self._line_numbers_visible = bool(visible)
+        self.line_number_area.setVisible(self._line_numbers_visible)
+        self._update_line_number_width()
+
+    def line_numbers_visible(self) -> bool:
+        return self._line_numbers_visible
 
     def line_number_area_width(self) -> int:
+        if not getattr(self, "_line_numbers_visible", True):
+            return ui_px(8)
         digits = max(2, len(str(max(1, self.blockCount()))))
         return 12 + self.fontMetrics().horizontalAdvance("9") * digits
 
@@ -194,28 +233,241 @@ class PythonCodeEditor(QPlainTextEdit):
             contents.left(), contents.top(), self.line_number_area_width(), contents.height()
         )
 
+    # -- completion ----------------------------------------------------------
+    def text_before_cursor(self) -> str:
+        cursor = self.textCursor()
+        block_text = cursor.block().text()[: cursor.positionInBlock()]
+        previous = self.document().toPlainText()[: cursor.position() - cursor.positionInBlock()]
+        return (previous + block_text)[-2000:]
+
+    def _completion_prefix(self) -> str:
+        line = self.textCursor().block().text()[: self.textCursor().positionInBlock()]
+        match = re.search(r"[A-Za-z_]\w*$|(?<=['\"])[^'\"]*$", line)
+        if match is None or line.endswith("."):
+            return ""
+        return match.group(0)
+
+    def show_completions(self, matches: list[str], token: str):
+        """Show kernel or local completions for ``token`` (the text being completed)."""
+        segment_start = token.rfind(".") + 1
+        base, prefix = token[:segment_start], token[segment_start:]
+        items = []
+        for match in matches:
+            if base and not match.startswith(base):
+                continue
+            item = match[len(base):]
+            if item and item not in items:
+                items.append(item)
+        if not items:
+            return
+        if len(items) == 1:
+            self._insert_text_for_prefix(prefix, items[0])
+            return
+        common = os.path.commonprefix(items)
+        if len(common) > len(prefix):
+            self._insert_text_for_prefix(prefix, common)
+            prefix = common
+        self._completion_model.setStringList(items)
+        self.completer.setCompletionPrefix(prefix)
+        popup = self.completer.popup()
+        popup.setCurrentIndex(self.completer.completionModel().index(0, 0))
+        rect = self.cursorRect()
+        rect.setWidth(
+            max(ui_px(220), popup.sizeHintForColumn(0) + popup.verticalScrollBar().sizeHint().width() + ui_px(16))
+        )
+        self.completer.complete(rect)
+
+    def _insert_text_for_prefix(self, prefix: str, text: str):
+        cursor = self.textCursor()
+        if prefix:
+            cursor.movePosition(QTextCursor.Left, QTextCursor.KeepAnchor, len(prefix))
+        cursor.insertText(text)
+        self.setTextCursor(cursor)
+
+    @Slot(str)
+    def _insert_completion(self, text: str):
+        self._insert_text_for_prefix(self.completer.completionPrefix(), text)
+
+    # -- editing helpers -----------------------------------------------------
+    def _selected_blocks(self):
+        cursor = self.textCursor()
+        start = self.document().findBlock(cursor.selectionStart())
+        end = self.document().findBlock(cursor.selectionEnd())
+        if cursor.hasSelection() and cursor.selectionEnd() == end.position() and end != start:
+            end = end.previous()
+        return start, end
+
+    def _for_each_selected_line(self, change):
+        start, end = self._selected_blocks()
+        cursor = self.textCursor()
+        cursor.beginEditBlock()
+        block = start
+        while block.isValid():
+            change(block)
+            if block == end:
+                break
+            block = block.next()
+        cursor.endEditBlock()
+
+    def indent_lines(self):
+        def indent(block):
+            cursor = QTextCursor(block)
+            cursor.insertText("    ")
+        self._for_each_selected_line(indent)
+
+    def dedent_lines(self):
+        def dedent(block):
+            spaces = len(block.text()) - len(block.text().lstrip(" "))
+            remove = min(4, spaces)
+            if remove:
+                cursor = QTextCursor(block)
+                cursor.movePosition(QTextCursor.Right, QTextCursor.KeepAnchor, remove)
+                cursor.removeSelectedText()
+        self._for_each_selected_line(dedent)
+
+    def toggle_comment(self):
+        start, end = self._selected_blocks()
+        blocks = []
+        block = start
+        while block.isValid():
+            blocks.append(block)
+            if block == end:
+                break
+            block = block.next()
+        code_lines = [b for b in blocks if b.text().strip()]
+        uncomment = bool(code_lines) and all(b.text().lstrip().startswith("#") for b in code_lines)
+        indent = min((len(b.text()) - len(b.text().lstrip()) for b in code_lines), default=0)
+        cursor = self.textCursor()
+        cursor.beginEditBlock()
+        for current in code_lines:
+            text = current.text()
+            line_cursor = QTextCursor(current)
+            if uncomment:
+                position = len(text) - len(text.lstrip())
+                width = 2 if text[position:position + 2] == "# " else 1
+                line_cursor.movePosition(QTextCursor.Right, QTextCursor.MoveAnchor, position)
+                line_cursor.movePosition(QTextCursor.Right, QTextCursor.KeepAnchor, width)
+                line_cursor.removeSelectedText()
+            else:
+                line_cursor.movePosition(QTextCursor.Right, QTextCursor.MoveAnchor, indent)
+                line_cursor.insertText("# ")
+        cursor.endEditBlock()
+
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and event.modifiers() & Qt.ShiftModifier:
+        key = event.key()
+        modifiers = event.modifiers()
+        popup = self.completer.popup()
+        if popup.isVisible():
+            if key in (Qt.Key_Enter, Qt.Key_Return, Qt.Key_Escape, Qt.Key_Tab, Qt.Key_Backtab):
+                event.ignore()
+                return
+        is_enter = key in (Qt.Key_Return, Qt.Key_Enter)
+        if is_enter and modifiers & Qt.ShiftModifier:
             self.runAndAdvanceRequested.emit()
             event.accept()
             return
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and event.modifiers() & Qt.ControlModifier:
+        if is_enter and modifiers & Qt.ControlModifier:
             self.runRequested.emit()
             event.accept()
             return
-        if event.key() == Qt.Key_Tab and not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
-            self.textCursor().insertText("    ")
+        if is_enter and modifiers & Qt.AltModifier:
+            self.runAndInsertRequested.emit()
             event.accept()
             return
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+        if key == Qt.Key_Escape:
+            self.escapeRequested.emit()
+            event.accept()
+            return
+        if key == Qt.Key_Slash and modifiers & Qt.ControlModifier:
+            self.toggle_comment()
+            event.accept()
+            return
+        if key == Qt.Key_BracketRight and modifiers & Qt.ControlModifier:
+            self.indent_lines()
+            event.accept()
+            return
+        if key == Qt.Key_BracketLeft and modifiers & Qt.ControlModifier:
+            self.dedent_lines()
+            event.accept()
+            return
+        cursor = self.textCursor()
+        line_before = cursor.block().text()[: cursor.positionInBlock()]
+        line_after = cursor.block().text()[cursor.positionInBlock():]
+        if key == Qt.Key_Backtab or (key == Qt.Key_Tab and modifiers & Qt.ShiftModifier):
+            if line_before.strip() and not cursor.hasSelection():
+                self.inspectRequested.emit(self.text_before_cursor())
+            else:
+                self.dedent_lines()
+            event.accept()
+            return
+        if key == Qt.Key_Tab and not modifiers & (Qt.ControlModifier | Qt.AltModifier):
+            if cursor.hasSelection() and cursor.selectedText().count(" "):
+                self.indent_lines()
+            elif line_before.strip() and not line_before[-1].isspace():
+                self.completionRequested.emit(self.text_before_cursor())
+            else:
+                cursor.insertText("    ")
+            event.accept()
+            return
+        if key == Qt.Key_Up and not modifiers and not popup.isVisible() and cursor.blockNumber() == 0:
+            self.navigateRequested.emit(-1)
+            event.accept()
+            return
+        if (
+            key == Qt.Key_Down and not modifiers and not popup.isVisible()
+            and cursor.blockNumber() == self.document().blockCount() - 1
+        ):
+            self.navigateRequested.emit(1)
+            event.accept()
+            return
+        if key == Qt.Key_Backspace and not cursor.hasSelection():
+            if line_before and line_after and self.PAIRS.get(line_before[-1]) == line_after[0]:
+                cursor.deleteChar()
+                cursor.deletePreviousChar()
+                event.accept()
+                return
+            if line_before and not line_before.strip(" ") and len(line_before) % 4 == 0:
+                cursor.movePosition(QTextCursor.Left, QTextCursor.KeepAnchor, 4)
+                cursor.removeSelectedText()
+                event.accept()
+                return
+        text = event.text()
+        if text and not modifiers & (Qt.ControlModifier | Qt.AltModifier):
+            next_char = line_after[:1]
+            if text in ")]}\"'" and next_char == text:
+                cursor.movePosition(QTextCursor.Right)
+                self.setTextCursor(cursor)
+                event.accept()
+                return
+            if text in self.PAIRS and not cursor.hasSelection():
+                is_quote = text in "\"'"
+                previous_char = line_before[-1:] if line_before else ""
+                if (not is_quote or not (previous_char.isalnum() or previous_char == "_")) and (
+                    not next_char or next_char in " )]}:,"
+                ):
+                    cursor.insertText(text + self.PAIRS[text])
+                    cursor.movePosition(QTextCursor.Left)
+                    self.setTextCursor(cursor)
+                    event.accept()
+                    return
+        if is_enter:
             current_line = self.textCursor().block().text()
             indentation = re.match(r"\s*", current_line).group(0)
-            if current_line.rstrip().endswith(":"):
+            if current_line[: self.textCursor().positionInBlock()].rstrip().endswith(":"):
                 indentation += "    "
             super().keyPressEvent(event)
             self.textCursor().insertText(indentation)
             return
         super().keyPressEvent(event)
+        if popup.isVisible():
+            prefix = self._completion_prefix()
+            if not prefix and not text:
+                return
+            self.completer.setCompletionPrefix(prefix)
+            if not prefix or self.completer.completionCount() == 0:
+                popup.hide()
+            else:
+                popup.setCurrentIndex(self.completer.completionModel().index(0, 0))
 
 
 class CodeLineNumberArea(QWidget):
@@ -737,6 +989,25 @@ print(f"Rata-rata: {scores.mean():.3f} ± {scores.std():.3f}")
         self._run_timeout.timeout.connect(self._on_run_timeout)
         self._graphics: list[QPixmap] = []
         self._graph_labels: list[QLabel] = []
+        # Jupyter-style notebook state (presentation only).
+        self._markdown_editing = False
+        self._templates_visible = False
+        self._mode = "command"
+        self._interrupt_pending = False
+        self._cell_clipboard: list[dict] = []
+        self._deleted_cells: list[tuple[int, dict]] = []
+        self._last_command_key: tuple[str | None, float] = (None, 0.0)
+        self._insert_after_run = False
+        self._completion_request_id = 0
+        self._outputs_refresh_index = -1
+        self._outputs_refresh_timer = QTimer(self)
+        self._outputs_refresh_timer.setSingleShot(True)
+        self._outputs_refresh_timer.setInterval(80)
+        self._outputs_refresh_timer.timeout.connect(self._refresh_running_output)
+        self._interrupt_fallback_timer = QTimer(self)
+        self._interrupt_fallback_timer.setSingleShot(True)
+        self._interrupt_fallback_timer.setInterval(6000)
+        self._interrupt_fallback_timer.timeout.connect(self._interrupt_not_answered)
         self.template_groups = self._build_template_groups()
         application = QApplication.instance()
         if application is not None:
@@ -745,6 +1016,16 @@ print(f"Rata-rata: {scores.mean():.3f} ± {scores.std():.3f}")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        # Header, menu bar and toolbar stay fixed above the scrolling cells,
+        # like the Jupyter Notebook interface.
+        self.top_area = QWidget()
+        self.top_area.setObjectName("notebookTopArea")
+        self.top_area.setAttribute(Qt.WA_StyledBackground, True)
+        self.top_layout = QVBoxLayout(self.top_area)
+        self.top_layout.setContentsMargins(12, 12, 10, 0)
+        self.top_layout.setSpacing(8)
+        outer.addWidget(self.top_area)
         self.page_scroll = QScrollArea()
         self.page_scroll.setObjectName("editorAnalysisScroll")
         self.page_scroll.setWidgetResizable(True)
@@ -768,13 +1049,21 @@ print(f"Rata-rata: {scores.mean():.3f} ± {scores.std():.3f}")
         title = QLabel("Editor Analysis")
         title.setObjectName("editorAnalysisPageTitle")
         title.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(12)
+        title_row.addWidget(title)
+        self.notebook_name_label = QLabel("Untitled.ipynb")
+        self.notebook_name_label.setObjectName("notebookNameLabel")
+        self.notebook_name_label.setToolTip("Nama file notebook")
+        title_row.addWidget(self.notebook_name_label, 0, Qt.AlignBottom)
+        title_row.addStretch(1)
         subtitle = QLabel(
-            "Ikuti tahapan analisis, pilih template, lalu sesuaikan kode dengan kebutuhan risetmu."
+            "Notebook Python bergaya Jupyter untuk dataset aktif. Tekan H di mode perintah untuk daftar pintasan."
         )
         subtitle.setObjectName("editorAnalysisPageSubtitle")
         subtitle.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         subtitle.setWordWrap(True)
-        title_block.addWidget(title)
+        title_block.addLayout(title_row)
         title_block.addWidget(subtitle)
         header.addWidget(self.title_block_container, 1)
         self.dataset_scope_combo = QComboBox(self)
@@ -816,7 +1105,7 @@ print(f"Rata-rata: {scores.mean():.3f} ± {scores.std():.3f}")
             "Pilih dataset Workspace atau file dataset khusus notebook ini."
         )
         header.addWidget(self.dataset_menu_button, 0, Qt.AlignTop)
-        self.root_layout.addWidget(self.editor_header_container)
+        self.top_layout.addWidget(self.editor_header_container)
 
         self.info_banner = QLabel(
             "Template dibuat tim DORA, bukan oleh AI. Kode dijalankan lokal dengan salinan dataset; "
@@ -847,6 +1136,617 @@ print(f"Rata-rata: {scores.mean():.3f} ± {scores.std():.3f}")
         self.set_dataset(None, "")
         self._initializing = False
         self._apply_responsive_layout(self.width())
+        if application is not None:
+            application.focusChanged.connect(self._on_focus_changed)
+        for sequence, slot in (
+            (QKeySequence.Save, self._save_in_place),
+            (QKeySequence("Ctrl+Shift+S"), self._save_notebook),
+            (QKeySequence("Ctrl+O"), lambda: self._open_notebook()),
+        ):
+            shortcut = QShortcut(sequence, self)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(slot)
+        self._update_notebook_name()
+
+    # ------------------------------------------------------------------
+    # Jupyter command and edit modes
+    # ------------------------------------------------------------------
+    COMMAND_SHORTCUTS = (
+        ("Mode perintah (tekan Esc)", ""),
+        ("Enter", "Masuk mode edit"),
+        ("Shift+Enter", "Jalankan sel, pilih sel berikutnya"),
+        ("Ctrl+Enter", "Jalankan sel terpilih"),
+        ("Alt+Enter", "Jalankan sel, sisipkan sel di bawah"),
+        ("↑ / K, ↓ / J", "Pilih sel sebelumnya / berikutnya"),
+        ("A / B", "Sisipkan sel di atas / di bawah"),
+        ("X / C / V", "Potong / salin / tempel sel (Shift+V: tempel di atas)"),
+        ("D, D", "Hapus sel"),
+        ("Z", "Batalkan hapus sel"),
+        ("Y / M / R", "Ubah sel ke Code / Markdown / Raw"),
+        ("L", "Tampilkan/sembunyikan nomor baris"),
+        ("O", "Tampilkan/sembunyikan output sel"),
+        ("I, I", "Interupsi kernel"),
+        ("0, 0", "Mulai ulang kernel"),
+        ("Ctrl+S", "Simpan notebook"),
+        ("H", "Tampilkan bantuan ini"),
+        ("Mode edit (tekan Enter)", ""),
+        ("Esc", "Kembali ke mode perintah"),
+        ("Tab", "Lengkapi kode (autocomplete) atau indentasi"),
+        ("Shift+Tab", "Tampilkan dokumentasi objek di kursor"),
+        ("Ctrl+/", "Jadikan/batalkan komentar"),
+        ("Ctrl+] / Ctrl+[", "Tambah / kurangi indentasi"),
+        ("↑ di baris pertama, ↓ di baris terakhir", "Pindah ke sel sebelumnya / berikutnya"),
+    )
+
+    def _set_mode(self, mode: str):
+        if mode == self._mode and hasattr(self, "mode_label") and self.mode_label.property("mode") == mode:
+            return
+        self._mode = mode
+        if hasattr(self, "mode_label"):
+            self.mode_label.setText("Mode edit" if mode == "edit" else "Mode perintah")
+            self.mode_label.setProperty("mode", mode)
+            self.mode_label.style().unpolish(self.mode_label)
+            self.mode_label.style().polish(self.mode_label)
+        if 0 <= self._selected_step < len(self._cells):
+            self._cells[self._selected_step].set_mode(mode)
+
+    @Slot(object, object)
+    def _on_focus_changed(self, _old, new):
+        if new is None or not hasattr(self, "cells_host"):
+            return
+        try:
+            if new is self.code_editor or self.code_editor.isAncestorOf(new):
+                self._set_mode("edit")
+            elif new is self.cells_host:
+                self._set_mode("command")
+        except RuntimeError:
+            # The page is being destroyed.
+            return
+
+    def _enter_edit_mode(self):
+        if not 0 <= self._selected_step < len(self._steps) or self._execution_controls_locked:
+            return
+        if self._selected_cell_type() == "markdown" and not self._markdown_editing:
+            self._markdown_editing = True
+            self._sync_cell_selection(only_changed=True)
+            self._fit_code_editor_height()
+        self.code_editor.setFocus()
+        self._set_mode("edit")
+        self._scroll_to_selected()
+
+    @Slot()
+    def _enter_command_mode(self):
+        self._save_current_code()
+        if self._markdown_editing:
+            self._markdown_editing = False
+            if 0 <= self._selected_step < len(self._cells):
+                self._sync_cell_selection(only_changed=True)
+        self.code_editor.completer.popup().hide()
+        self.cells_host.setFocus()
+        self._set_mode("command")
+
+    def _select_relative(self, offset: int, edit: bool = False):
+        target = self._selected_step + offset
+        if not 0 <= target < len(self._steps) or self._execution_controls_locked:
+            return
+        self._save_current_code()
+        self.step_list.setCurrentRow(target)
+        if edit:
+            self._enter_edit_mode()
+            cursor = self.code_editor.textCursor()
+            cursor.movePosition(QTextCursor.End if offset < 0 else QTextCursor.Start)
+            self.code_editor.setTextCursor(cursor)
+        else:
+            self._enter_command_mode()
+        self._scroll_to_selected()
+
+    @Slot(int)
+    def _navigate_from_editor(self, offset: int):
+        self._select_relative(offset, edit=True)
+
+    def _scroll_to_selected(self):
+        if 0 <= self._selected_step < len(self._cells):
+            cell = self._cells[self._selected_step]
+            QTimer.singleShot(0, lambda target=cell: self._ensure_cell_visible(target))
+
+    def _ensure_cell_visible(self, cell):
+        try:
+            if cell.isVisible():
+                self.page_scroll.ensureWidgetVisible(cell, 0, ui_px(40))
+        except RuntimeError:
+            return
+
+    def _double_key(self, key: str) -> bool:
+        """True when ``key`` is pressed twice quickly (D,D / I,I / 0,0)."""
+        previous, when = self._last_command_key
+        now = time.monotonic()
+        if previous == key and now - when < 0.8:
+            self._last_command_key = (None, 0.0)
+            return True
+        self._last_command_key = (key, now)
+        return False
+
+    def eventFilter(self, watched, event):
+        if (
+            hasattr(self, "cells_host")
+            and watched is self.cells_host
+            and event.type() == event.Type.KeyPress
+        ):
+            return self._handle_command_key(event)
+        return super().eventFilter(watched, event)
+
+    def _handle_command_key(self, event) -> bool:
+        key = event.key()
+        modifiers = event.modifiers() & ~Qt.KeypadModifier
+        text = event.text().lower()
+        locked = self._execution_controls_locked
+        is_enter = key in (Qt.Key_Return, Qt.Key_Enter)
+        if is_enter and modifiers & Qt.ShiftModifier:
+            self._execute_code_and_advance()
+        elif is_enter and modifiers & Qt.ControlModifier:
+            self._execute_code()
+        elif is_enter and modifiers & Qt.AltModifier:
+            self._execute_code_and_insert()
+        elif is_enter:
+            self._enter_edit_mode()
+        elif key in (Qt.Key_Up,) or (text == "k" and not modifiers):
+            self._select_relative(-1)
+        elif key in (Qt.Key_Down,) or (text == "j" and not modifiers):
+            self._select_relative(1)
+        elif modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            return False
+        elif text == "i":
+            if self._double_key("i"):
+                self._interrupt_run()
+        elif text == "0":
+            if self._double_key("0"):
+                self._confirm_restart()
+        elif locked:
+            # Editing commands wait until the running cells finish.
+            return text in {"a", "b", "x", "c", "v", "d", "z", "y", "m", "r", "l", "o", "h"} or key == Qt.Key_Escape
+        elif text == "a":
+            self._insert_cell("code", max(0, self._selected_step))
+            self._enter_command_mode()
+        elif text == "b":
+            self._insert_cell("code", self._selected_step + 1)
+            self._enter_command_mode()
+        elif text == "x":
+            self._cut_cells()
+        elif text == "c":
+            self._copy_cells()
+        elif text == "v":
+            self._paste_cells(below=not bool(modifiers & Qt.ShiftModifier))
+        elif text == "d":
+            if self._double_key("d"):
+                self._delete_step()
+                self._enter_command_mode()
+        elif text == "z":
+            self._undo_delete_cell()
+        elif text in {"y", "m", "r"}:
+            target = {"y": "code", "m": "markdown", "r": "raw"}[text]
+            self.cell_type_combo.setCurrentIndex(self.cell_type_combo.findData(target))
+            self._enter_command_mode()
+        elif text == "l":
+            self._toggle_line_numbers()
+        elif text == "o":
+            self._toggle_selected_output()
+        elif text == "h":
+            self._show_shortcuts_help()
+        elif key == Qt.Key_Escape:
+            return True
+        else:
+            return False
+        return True
+
+    # ------------------------------------------------------------------
+    # Cell clipboard, undo and outputs
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _fresh_copy(step: dict) -> dict:
+        duplicate = copy.deepcopy(step)
+        duplicate["cell_id"] = uuid.uuid4().hex[:8]
+        return duplicate
+
+    @Slot()
+    def _copy_cells(self):
+        if 0 <= self._selected_step < len(self._steps):
+            self._save_current_code()
+            self._cell_clipboard = [copy.deepcopy(self._steps[self._selected_step])]
+            self.execution_note.setText("1 sel disalin. Tekan V untuk menempel di bawah.")
+
+    @Slot()
+    def _cut_cells(self):
+        if self._execution_controls_locked or not 0 <= self._selected_step < len(self._steps):
+            return
+        self._copy_cells()
+        if len(self._steps) > 1:
+            self._delete_step()
+        self.execution_note.setText("1 sel dipotong. Tekan V untuk menempel.")
+
+    def _paste_cells(self, below: bool = True):
+        if self._execution_controls_locked or not self._cell_clipboard:
+            return
+        index = self._selected_step + 1 if below else max(0, self._selected_step)
+        index = max(0, min(index, len(self._steps)))
+        for offset, step in enumerate(self._cell_clipboard):
+            self._steps.insert(index + offset, self._fresh_copy(step))
+        self._populate_step_list()
+        self.step_list.setCurrentRow(index)
+        self._mark_notebook_dirty()
+
+    @Slot()
+    def _undo_delete_cell(self):
+        if self._execution_controls_locked or not self._deleted_cells:
+            return
+        index, step = self._deleted_cells.pop()
+        index = max(0, min(index, len(self._steps)))
+        self._steps.insert(index, step)
+        self._populate_step_list()
+        self.step_list.setCurrentRow(index)
+        self._mark_notebook_dirty()
+
+    def _clear_outputs(self, indexes):
+        if self._execution_controls_locked:
+            return
+        changed = False
+        for index in list(indexes):
+            if not 0 <= index < len(self._steps):
+                continue
+            step = self._steps[index]
+            if step.get("cell_type", "code") != "code":
+                continue
+            step.update({
+                "output": "", "charts": [], "rich_outputs": [], "has_error": False,
+                "execution_count": None, "notebook_outputs": None,
+            })
+            changed = True
+        if changed:
+            self._populate_step_list()
+            if 0 <= self._selected_step < len(self._steps):
+                self._render_step_output(self._steps[self._selected_step])
+            self._mark_notebook_dirty()
+
+    @staticmethod
+    def _outputs_hidden(step: dict) -> bool:
+        metadata = step.get("notebook_metadata") or {}
+        jupyter = metadata.get("jupyter") if isinstance(metadata, dict) else None
+        return bool(isinstance(jupyter, dict) and jupyter.get("outputs_hidden"))
+
+    def _set_outputs_hidden(self, step: dict, hidden: bool):
+        metadata = step.get("notebook_metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+            step["notebook_metadata"] = metadata
+        jupyter = metadata.get("jupyter")
+        if not isinstance(jupyter, dict):
+            jupyter = {}
+            metadata["jupyter"] = jupyter
+        if hidden:
+            jupyter["outputs_hidden"] = True
+        else:
+            jupyter.pop("outputs_hidden", None)
+            if not jupyter:
+                metadata.pop("jupyter", None)
+
+    def _toggle_step_output(self, step: dict):
+        index = self._step_index(step)
+        if index < 0:
+            return
+        self._set_outputs_hidden(step, not self._outputs_hidden(step))
+        self._render_cell_outputs(index)
+        self._mark_notebook_dirty()
+
+    @Slot()
+    def _toggle_selected_output(self):
+        if 0 <= self._selected_step < len(self._steps):
+            self._toggle_step_output(self._steps[self._selected_step])
+
+    def _set_all_outputs_hidden(self, hidden: bool):
+        for index, step in enumerate(self._steps):
+            if step.get("cell_type", "code") == "code":
+                self._set_outputs_hidden(step, hidden)
+                self._render_cell_outputs(index)
+        self._mark_notebook_dirty()
+
+    @Slot()
+    def _toggle_line_numbers(self):
+        self.code_editor.set_line_numbers_visible(not self.code_editor.line_numbers_visible())
+
+    @Slot(bool)
+    def _set_templates_visible(self, visible: bool):
+        self._templates_visible = bool(visible)
+        self.template_bar.setVisible(self._templates_visible and self._selected_cell_type() == "code")
+
+    @Slot()
+    def _show_shortcuts_help(self):
+        rows = []
+        for keys, description in self.COMMAND_SHORTCUTS:
+            if not description:
+                rows.append(f"<tr><td colspan='2' style='padding-top:10px'><b>{html.escape(keys)}</b></td></tr>")
+            else:
+                rows.append(
+                    f"<tr><td style='padding:2px 16px 2px 0'><code>{html.escape(keys)}</code></td>"
+                    f"<td>{html.escape(description)}</td></tr>"
+                )
+        box = QMessageBox(self)
+        box.setWindowTitle("Pintasan keyboard")
+        box.setTextFormat(Qt.RichText)
+        box.setText("<table>" + "".join(rows) + "</table>")
+        box.exec()
+
+    @Slot()
+    def _show_magics_help(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("Magic dan perintah shell")
+        box.setTextFormat(Qt.RichText)
+        box.setText(
+            "<p>Sintaks IPython yang didukung di sel kode:</p><table>"
+            "<tr><td><code>!perintah</code></td><td>Jalankan perintah shell, misalnya <code>!dir</code></td></tr>"
+            "<tr><td><code>%pip install paket</code></td><td>Pasang library untuk proyek ini</td></tr>"
+            "<tr><td><code>%time</code>, <code>%%time</code></td><td>Ukur waktu satu baris / satu sel</td></tr>"
+            "<tr><td><code>%timeit</code>, <code>%%timeit</code></td><td>Ukur waktu rata-rata</td></tr>"
+            "<tr><td><code>%who</code>, <code>%whos</code></td><td>Daftar variabel sesi</td></tr>"
+            "<tr><td><code>%pwd</code>, <code>%cd</code>, <code>%ls</code></td><td>Folder kerja</td></tr>"
+            "<tr><td><code>%env</code>, <code>%reset -f</code>, <code>%run file.py</code></td><td>Variabel lingkungan, reset, jalankan skrip</td></tr>"
+            "<tr><td><code>%%writefile</code>, <code>%%html</code>, <code>%%capture</code></td><td>Magic sel</td></tr>"
+            "<tr><td><code>objek?</code>, <code>objek??</code></td><td>Dokumentasi / kode sumber objek</td></tr>"
+            "</table><p>Variabel <code>df</code> berisi salinan dataset aktif. "
+            "<code>from IPython.display import display, HTML, Markdown</code> juga dapat dipakai.</p>"
+        )
+        box.exec()
+
+    @Slot()
+    def _append_markdown_cell(self):
+        self._insert_cell("markdown", len(self._steps))
+        self._enter_edit_mode()
+
+    # ------------------------------------------------------------------
+    # Running, interrupting and restarting
+    # ------------------------------------------------------------------
+    def _run_all_above(self):
+        self._save_current_code()
+        self._queue_execution(list(range(max(0, self._selected_step))))
+
+    def _run_all_below(self):
+        self._save_current_code()
+        self._queue_execution(list(range(max(0, self._selected_step), len(self._steps))))
+
+    @Slot()
+    def _interrupt_run(self):
+        """Interrupt the running cell; the variables of the session are kept."""
+        if not self._kernel_busy and not self._execution_queue:
+            return
+        process = self._kernel_process
+        can_interrupt = (
+            self._kernel_busy and self._kernel_ready and process is not None
+            and process.state() != QProcess.NotRunning
+        )
+        if not can_interrupt or self._interrupt_pending:
+            # Second press, or nothing to interrupt yet: stop the session.
+            self._terminate_run()
+            return
+        self._execution_queue.clear()
+        self._interrupt_pending = True
+        process.write((json.dumps({"kind": "interrupt"}) + "\n").encode("utf-8"))
+        self._interrupt_fallback_timer.start()
+        self.execution_note.setText("Interupsi dikirim ke kernel… (tekan Hentikan lagi untuk mematikan sesi Python)")
+
+    @Slot()
+    def _interrupt_not_answered(self):
+        if self._interrupt_pending and self._kernel_busy:
+            self.execution_note.setText(
+                "Kernel belum merespons interupsi. Tekan Hentikan sekali lagi untuk mematikan sesi Python."
+            )
+
+    def _confirm_restart(self, then: str = ""):
+        if self._package_process is not None:
+            return
+        titles = {
+            "": ("Mulai ulang kernel?", "Semua variabel akan hilang."),
+            "clear": ("Mulai ulang kernel dan bersihkan output?", "Semua variabel dan output sel akan dihapus."),
+            "run_all": ("Mulai ulang kernel dan jalankan semua sel?", "Semua variabel akan hilang, lalu semua sel dijalankan ulang dari atas."),
+        }
+        title, detail = titles.get(then, titles[""])
+        if self._kernel_process is not None or self._kernel_busy:
+            answer = QMessageBox.question(
+                self, title, detail, QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Yes
+            )
+            if answer != QMessageBox.Yes:
+                return
+        if self._kernel_busy or self._execution_queue:
+            self._terminate_run()
+        self._restart_kernel()
+        if then == "clear":
+            self._clear_outputs(range(len(self._steps)))
+        elif then == "run_all":
+            self._run_all()
+
+    @Slot()
+    def _shutdown_kernel(self):
+        if self._kernel_busy or self._execution_queue:
+            self._terminate_run()
+        self._stop_kernel()
+        self._update_kernel_indicator()
+        self.execution_note.setText("Kernel dimatikan. Kernel baru menyala saat sel dijalankan.")
+
+    def _update_kernel_indicator(self):
+        if not hasattr(self, "kernel_state_dot"):
+            return
+        process = self._kernel_process
+        running = process is not None and process.state() != QProcess.NotRunning
+        if self._kernel_busy or self._execution_queue or self._package_process is not None:
+            state, symbol, tip = "busy", "●", "Kernel sibuk"
+        elif running and self._kernel_ready:
+            state, symbol, tip = "idle", "○", "Kernel siap"
+        elif running:
+            state, symbol, tip = "starting", "◌", "Kernel sedang dinyalakan"
+        else:
+            state, symbol, tip = "off", "○", "Kernel belum berjalan; menyala saat sel dijalankan"
+        if self.kernel_state_dot.property("state") != state:
+            self.kernel_state_dot.setText(symbol)
+            self.kernel_state_dot.setProperty("state", state)
+            self.kernel_state_dot.setToolTip(tip)
+            self.kernel_status.setToolTip(tip)
+            self.kernel_state_dot.style().unpolish(self.kernel_state_dot)
+            self.kernel_state_dot.style().polish(self.kernel_state_dot)
+
+    # ------------------------------------------------------------------
+    # Completion (Tab) and inspection (Shift+Tab)
+    # ------------------------------------------------------------------
+    def _kernel_can_answer(self) -> bool:
+        process = self._kernel_process
+        return bool(process is not None and self._kernel_ready and process.state() != QProcess.NotRunning)
+
+    @Slot(str)
+    def _request_completion(self, text: str):
+        if self._kernel_can_answer():
+            self._completion_request_id += 1
+            request = {"kind": "complete", "id": f"c{self._completion_request_id}", "code": text}
+            self._kernel_process.write((json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8"))
+            return
+        token, matches = self._local_completions(text)
+        self.code_editor.show_completions(matches, token)
+
+    @Slot(str)
+    def _request_inspection(self, text: str):
+        if self._kernel_can_answer():
+            self._completion_request_id += 1
+            request = {"kind": "inspect", "id": f"i{self._completion_request_id}", "code": text}
+            self._kernel_process.write((json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8"))
+        else:
+            QToolTip.showText(
+                self.code_editor.mapToGlobal(self.code_editor.cursorRect().bottomLeft()),
+                "Jalankan satu sel dulu agar dokumentasi objek dapat dibaca dari kernel.",
+                self.code_editor,
+            )
+
+    def _local_completions(self, text: str) -> tuple[str, list[str]]:
+        """Completions while no kernel is running: names in the notebook and ``df``."""
+        line = text.split("\n")[-1]
+        column = re.search(r"\bdf\[\s*['\"]([^'\"]*)$", line)
+        if column is not None and self._dataframe is not None:
+            token = column.group(1)
+            return token, [str(name) for name in self._dataframe.columns if str(name).startswith(token)]
+        found = re.search(r"[A-Za-z_][\w.]*$", line)
+        token = found.group(0) if found else ""
+        if not token:
+            return "", []
+        if token.startswith("df.") and self._dataframe is not None:
+            names = [f"df.{name}" for name in dir(self._dataframe) if not name.startswith("_")]
+            names += [f"df.{name}" for name in map(str, self._dataframe.columns) if name.isidentifier()]
+            return token, sorted({name for name in names if name.startswith(token)})
+        import builtins as _builtins
+        import keyword as _keyword
+        words = set(_keyword.kwlist) | {name for name in dir(_builtins) if not name.startswith("_")}
+        words |= {"df", "pd", "np", "plt", "display"}
+        for step in self._steps:
+            words.update(re.findall(r"[A-Za-z_]\w{2,}", str(step.get("code", ""))))
+        return token, sorted(word for word in words if word.startswith(token) and word != token)
+
+    # ------------------------------------------------------------------
+    # Ordered (Jupyter) outputs
+    # ------------------------------------------------------------------
+    _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+    def _append_step_notice(self, step: dict, text: str):
+        step["output"] = (str(step.get("output", "")) + "\n" + text + "\n").strip()
+        step["has_error"] = True
+        outputs = step.get("notebook_outputs")
+        if isinstance(outputs, list):
+            outputs.append({"output_type": "stream", "name": "stderr", "text": text + "\n"})
+
+    def _append_live_output(self, index: int, message: dict):
+        step = self._steps[index]
+        outputs = step.get("notebook_outputs")
+        if not isinstance(outputs, list):
+            outputs = []
+            step["notebook_outputs"] = outputs
+        if message.get("kind") == "stream":
+            name = str(message.get("name") or "stdout")
+            text = str(message.get("text") or "")
+            step["output"] = str(step.get("output", "")) + text
+            if outputs and outputs[-1].get("output_type") == "stream" and outputs[-1].get("name") == name:
+                outputs[-1]["text"] = str(outputs[-1].get("text", "")) + text
+            else:
+                outputs.append({"output_type": "stream", "name": name, "text": text})
+        elif isinstance(message.get("output"), dict):
+            outputs.append(message["output"])
+        self._outputs_refresh_index = index
+        if not self._outputs_refresh_timer.isActive():
+            self._outputs_refresh_timer.start()
+
+    @Slot()
+    def _refresh_running_output(self):
+        if 0 <= self._outputs_refresh_index < len(self._cells):
+            self._render_cell_outputs(self._outputs_refresh_index)
+
+    @staticmethod
+    def _join_text(value) -> str:
+        return "".join(value) if isinstance(value, list) else str(value or "")
+
+    def _markdown_html(self, text: str) -> str:
+        document = QTextDocument()
+        document.setMarkdown(text)
+        body = document.toHtml()
+        match = re.search(r"<body[^>]*>(.*)</body>", body, re.S)
+        return match.group(1) if match else html.escape(text)
+
+    def _pre(self, text: str) -> str:
+        return f"<pre>{html.escape(self._ANSI_ESCAPE.sub('', text))}</pre>"
+
+    def _output_items(self, step: dict) -> list[dict]:
+        """Describe a code cell's outputs for ``CellOutputView.set_items``."""
+        if step.get("cell_type", "code") != "code":
+            return []
+        outputs = step.get("notebook_outputs")
+        items: list[dict] = []
+        if isinstance(outputs, list):
+            for output in outputs:
+                if not isinstance(output, dict):
+                    continue
+                kind = output.get("output_type")
+                if kind == "stream":
+                    text = self._join_text(output.get("text"))
+                    if text:
+                        items.append({"kind": "stderr" if output.get("name") == "stderr" else "stdout", "content": self._pre(text)})
+                elif kind == "error":
+                    lines = output.get("traceback") or [f"{output.get('ename', 'Error')}: {output.get('evalue', '')}"]
+                    items.append({"kind": "error", "content": self._pre("\n".join(map(str, lines)))})
+                elif kind in {"display_data", "execute_result"}:
+                    data = output.get("data") or {}
+                    prompt = ""
+                    if kind == "execute_result":
+                        count = output.get("execution_count") or step.get("execution_count")
+                        prompt = f"Out[{count}]:" if count else "Out[ ]:"
+                    image = data.get("image/png")
+                    if image:
+                        items.append({"kind": "image", "content": self._join_text(image).replace("\n", ""), "prompt": prompt})
+                    elif data.get("text/html"):
+                        items.append({"kind": "result" if prompt else "html", "content": self._join_text(data["text/html"]), "prompt": prompt})
+                    elif data.get("text/markdown"):
+                        items.append({"kind": "result" if prompt else "html", "content": self._markdown_html(self._join_text(data["text/markdown"])), "prompt": prompt})
+                    elif data.get("text/plain") is not None:
+                        items.append({"kind": "result" if prompt else "stdout", "content": self._pre(self._join_text(data["text/plain"])), "prompt": prompt})
+            return items
+        text_output = str(step.get("output") or "")
+        if text_output:
+            items.append({"kind": "error" if step.get("has_error") else "stdout", "content": self._pre(text_output)})
+        for rich_output in step.get("rich_outputs", []) or []:
+            data = rich_output.get("data", {}) if isinstance(rich_output, dict) else {}
+            rich_html = data.get("text/html")
+            rich_text = data.get("text/plain")
+            if rich_html:
+                items.append({"kind": "html", "content": self._join_text(rich_html)})
+            elif rich_text and not text_output:
+                items.append({"kind": "stdout", "content": self._pre(self._join_text(rich_text))})
+        items.extend({"kind": "image", "content": chart} for chart in (step.get("charts") or [])[:8])
+        return items
+
+    def _render_cell_outputs(self, index: int):
+        if not 0 <= index < len(self._cells) or index >= len(self._steps):
+            return
+        step = self._steps[index]
+        self._cells[index].output.set_items(self._output_items(step), self._outputs_hidden(step))
 
     def _build_default_notebook_steps(self):
         return [
@@ -1213,12 +2113,12 @@ plt.tight_layout()
         self.notebook_toolbar.addWidget(self.reload_notebook_button)
         self.save_notebook_button = QPushButton("Simpan notebook")
         self.save_notebook_button.setObjectName("editorAnalysisNotebookButton")
-        self.save_notebook_button.clicked.connect(self._save_notebook)
+        self.save_notebook_button.clicked.connect(self._save_in_place)
         self.save_notebook_button.setFixedSize(138, 34)
         self.notebook_toolbar.addWidget(self.save_notebook_button)
         self.restart_kernel_button = QPushButton("Mulai ulang Python")
         self.restart_kernel_button.setObjectName("editorAnalysisNotebookButton")
-        self.restart_kernel_button.clicked.connect(self._restart_kernel)
+        self.restart_kernel_button.clicked.connect(lambda: self._confirm_restart())
         self.restart_kernel_button.setToolTip("Mulai ulang kernel Python notebook.")
         self.restart_kernel_button.setFixedSize(144, 34)
         self.notebook_toolbar.addWidget(self.restart_kernel_button)
@@ -1260,8 +2160,8 @@ plt.tight_layout()
         self.run_button.setEnabled(False)
         self.run_button.setText("Jalankan")
         self.run_button.setFixedSize(130, 34)
-        self.run_button.setToolTip("Jalankan kode pada sel yang dipilih.")
-        self.run_button.clicked.connect(self._execute_code)
+        self.run_button.setToolTip("Jalankan sel terpilih lalu pindah ke sel berikutnya (Shift+Enter).")
+        self.run_button.clicked.connect(self._execute_code_and_advance)
         self.run_all_button = QPushButton("Jalankan semua")
         self.run_all_button.setObjectName("secondaryButton")
         self.run_all_button.setEnabled(False)
@@ -1270,7 +2170,8 @@ plt.tight_layout()
         self.cancel_button = QPushButton("Hentikan")
         self.cancel_button.setObjectName("secondaryButton")
         self.cancel_button.setEnabled(False)
-        self.cancel_button.clicked.connect(self._terminate_run)
+        self.cancel_button.setToolTip("Interupsi kernel (I, I). Tekan lagi untuk mematikan sesi Python.")
+        self.cancel_button.clicked.connect(self._interrupt_run)
 
         self.template_toolbar = QHBoxLayout()
         self.template_toolbar.setSpacing(12)
@@ -1404,7 +2305,11 @@ plt.tight_layout()
         self.code_highlighter = PythonCodeHighlighter(self.code_editor.document())
         self.code_editor.runRequested.connect(self._execute_code)
         self.code_editor.runAndAdvanceRequested.connect(self._execute_code_and_advance)
-        self.code_editor.setToolTip("Ctrl+Enter untuk menjalankan kode yang sedang dipilih.")
+        self.code_editor.runAndInsertRequested.connect(self._execute_code_and_insert)
+        self.code_editor.escapeRequested.connect(self._enter_command_mode)
+        self.code_editor.navigateRequested.connect(self._navigate_from_editor)
+        self.code_editor.completionRequested.connect(self._request_completion)
+        self.code_editor.inspectRequested.connect(self._request_inspection)
         self.code_editor.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.code_editor.blockCountChanged.connect(self._fit_code_editor_height)
         self._fit_code_editor_height()
@@ -1512,6 +2417,45 @@ plt.tight_layout()
         separator.setFixedSize(1, ui_px(22))
         return separator
 
+    def _icon_button(self, button: QPushButton | None, icon: str, tooltip: str, object_name: str = "notebookIconButton") -> QPushButton:
+        """Turn ``button`` (or a new one) into a square Jupyter-style icon button."""
+        button = button or QPushButton()
+        button.setText("")
+        button.setIcon(notebook_icon(icon))
+        button.setIconSize(QSize(ui_px(16), ui_px(16)))
+        button.setObjectName(object_name)
+        button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip.split(" (")[0])
+        button.setMinimumSize(0, 0)
+        button.setMaximumSize(16777215, 16777215)
+        button.setFixedSize(ui_px(30), ui_px(28))
+        button.setFocusPolicy(Qt.TabFocus)
+        button.style().unpolish(button)
+        button.style().polish(button)
+        return button
+
+    def _menu_button(self, label: str, entries: list) -> QPushButton:
+        """A flat menu bar entry; ``entries`` holds (label, shortcut, callback) or None."""
+        button = QPushButton(label)
+        button.setObjectName("notebookMenuButton")
+        button.setFixedHeight(ui_px(26))
+        menu = QMenu(button)
+        menu.setObjectName("notebookMenu")
+        for entry in entries:
+            if entry is None:
+                menu.addSeparator()
+                continue
+            text, shortcut, callback = entry
+            action = menu.addAction(text)
+            if shortcut:
+                action.setShortcut(QKeySequence(shortcut))
+                action.setShortcutVisibleInContextMenu(True)
+                # Shortcuts are handled by the editor and command mode.
+                action.setShortcutContext(Qt.WidgetShortcut)
+            action.triggered.connect(lambda _checked=False, run=callback: run())
+        button.setMenu(menu)
+        return button
+
     def _build_notebook_view(self):
         # The original cards stay alive so every existing attribute and handler
         # keeps working; their widgets are re-hosted below and the shells hidden.
@@ -1519,74 +2463,201 @@ plt.tight_layout()
             legacy.setParent(self)
             legacy.hide()
 
-        # ---- toolbar -------------------------------------------------------
+        # ---- menu bar (File, Edit, View, Run, Kernel, Help) -----------------
+        self.notebook_menubar = QFrame()
+        self.notebook_menubar.setObjectName("notebookMenubar")
+        menubar_layout = QHBoxLayout(self.notebook_menubar)
+        menubar_layout.setContentsMargins(ui_px(4), 0, ui_px(4), 0)
+        menubar_layout.setSpacing(0)
+        menus = (
+            ("File", [
+                ("Notebook baru (template DORA)", "", self._reload_notebook),
+                ("Buka…", "Ctrl+O", lambda: self._open_notebook()),
+                None,
+                ("Simpan", "Ctrl+S", self._save_in_place),
+                ("Simpan sebagai…", "Ctrl+Shift+S", self._save_notebook),
+                ("Unduh sebagai Python (.py)…", "", self._export_python_script),
+            ]),
+            ("Edit", [
+                ("Potong sel", "X", self._cut_cells),
+                ("Salin sel", "C", self._copy_cells),
+                ("Tempel sel di bawah", "V", lambda: self._paste_cells(below=True)),
+                ("Tempel sel di atas", "Shift+V", lambda: self._paste_cells(below=False)),
+                ("Hapus sel", "D, D", self._delete_step),
+                ("Batalkan hapus sel", "Z", self._undo_delete_cell),
+                None,
+                ("Pindahkan sel ke atas", "", lambda: self._move_step(-1)),
+                ("Pindahkan sel ke bawah", "", lambda: self._move_step(1)),
+                ("Duplikat sel", "", self._duplicate_step),
+                None,
+                ("Salin kode sel ke clipboard", "", self._copy_code),
+                ("Bersihkan output sel", "", lambda: self._clear_outputs([self._selected_step])),
+                ("Bersihkan semua output", "", lambda: self._clear_outputs(range(len(self._steps)))),
+            ]),
+            ("Tampilan", [
+                ("Tampilkan/sembunyikan nomor baris", "L", self._toggle_line_numbers),
+                ("Tampilkan/sembunyikan output sel", "O", self._toggle_selected_output),
+                ("Sembunyikan semua output", "", lambda: self._set_all_outputs_hidden(True)),
+                ("Tampilkan semua output", "", lambda: self._set_all_outputs_hidden(False)),
+                None,
+                ("Tampilkan/sembunyikan template DORA", "", lambda: self.template_toggle_button.toggle()),
+                ("Library dan log pemasangan", "", self._reveal_library_panel),
+            ]),
+            ("Jalankan", [
+                ("Jalankan sel terpilih dan pindah", "Shift+Enter", self._execute_code_and_advance),
+                ("Jalankan sel terpilih", "Ctrl+Enter", self._execute_code),
+                ("Jalankan dan sisipkan sel di bawah", "Alt+Enter", self._execute_code_and_insert),
+                None,
+                ("Jalankan semua sel di atas", "", self._run_all_above),
+                ("Jalankan sel terpilih dan semua di bawahnya", "", self._run_all_below),
+                ("Jalankan semua sel", "", self._run_all),
+            ]),
+            ("Kernel", [
+                ("Interupsi kernel", "I, I", self._interrupt_run),
+                ("Mulai ulang kernel…", "0, 0", lambda: self._confirm_restart()),
+                ("Mulai ulang kernel dan bersihkan output…", "", lambda: self._confirm_restart("clear")),
+                ("Mulai ulang kernel dan jalankan semua sel…", "", lambda: self._confirm_restart("run_all")),
+                None,
+                ("Matikan kernel", "", self._shutdown_kernel),
+            ]),
+            ("Bantuan", [
+                ("Pintasan keyboard", "H", self._show_shortcuts_help),
+                ("Magic dan perintah shell", "", self._show_magics_help),
+            ]),
+        )
+        self.notebook_menu_buttons = {}
+        for label, entries in menus:
+            button = self._menu_button(label, entries)
+            self.notebook_menu_buttons[label] = button
+            menubar_layout.addWidget(button)
+        menubar_layout.addStretch(1)
+        self.top_layout.addWidget(self.notebook_menubar)
+
+        # ---- toolbar ---------------------------------------------------------
         self.notebook_toolbar_frame = QFrame()
         self.notebook_toolbar_frame.setObjectName("notebookToolbar")
         toolbar_box = QVBoxLayout(self.notebook_toolbar_frame)
-        toolbar_box.setContentsMargins(ui_px(10), ui_px(8), ui_px(10), ui_px(8))
-        toolbar_box.setSpacing(ui_px(6))
+        toolbar_box.setContentsMargins(ui_px(6), ui_px(4), ui_px(8), ui_px(4))
+        toolbar_box.setSpacing(ui_px(2))
+        toolbar_row = QHBoxLayout()
+        toolbar_row.setSpacing(ui_px(8))
         flow_host = QWidget()
-        flow = FlowLayout(flow_host, spacing=ui_px(6))
-        self.add_step_button.setText("+ Kode")
-        self.add_markdown_button.setText("+ Teks")
-        self.run_all_button.setText("Jalankan semua")
-        self.cancel_button.setText("Hentikan")
-        self.restart_kernel_button.setText("Mulai ulang Python")
-        self.open_notebook_button.setText("Buka")
-        self.save_notebook_button.setText("Simpan")
-        self.reload_notebook_button.setText("Muat ulang")
-        for button in (
-            self.add_step_button, self.add_markdown_button,
-            self.run_all_button, self.cancel_button, self.restart_kernel_button,
-            self.open_notebook_button, self.save_notebook_button, self.reload_notebook_button,
-        ):
-            self._style_toolbar_button(button)
+        flow = FlowLayout(flow_host, spacing=ui_px(2))
+        self.cut_cell_button = QPushButton()
+        self.cut_cell_button.clicked.connect(self._cut_cells)
+        self.copy_cell_button = QPushButton()
+        self.copy_cell_button.clicked.connect(self._copy_cells)
+        self.paste_cell_button = QPushButton()
+        self.paste_cell_button.clicked.connect(lambda: self._paste_cells(below=True))
+        self.restart_run_all_button = QPushButton()
+        self.restart_run_all_button.clicked.connect(lambda: self._confirm_restart("run_all"))
+        self._icon_button(self.save_notebook_button, "save", "Simpan notebook (Ctrl+S)")
+        self._icon_button(self.add_step_button, "add", "Sisipkan sel di bawah (B)")
+        self._icon_button(self.cut_cell_button, "cut", "Potong sel (X)")
+        self._icon_button(self.copy_cell_button, "copy", "Salin sel (C)")
+        self._icon_button(self.paste_cell_button, "paste", "Tempel sel di bawah (V)")
+        self._icon_button(self.run_button, "run", "Jalankan sel lalu pindah (Shift+Enter)")
+        self._icon_button(self.cancel_button, "stop", "Interupsi kernel (I, I)")
+        self._icon_button(self.restart_kernel_button, "restart", "Mulai ulang kernel (0, 0)")
+        self._icon_button(self.restart_run_all_button, "fast_forward", "Mulai ulang kernel lalu jalankan semua sel")
+        self.cell_type_combo.setFixedSize(ui_px(118), ui_px(28))
+        self.cell_type_combo.setObjectName("notebookCellTypeCombo")
+        self.cell_type_combo.setItemText(0, "Code")
+        self.cell_type_combo.setItemText(1, "Markdown")
+        self.cell_type_combo.setItemText(2, "Raw")
         for widget in (
-            self.add_step_button, self.add_markdown_button, self._toolbar_separator(),
-            self.run_all_button, self.cancel_button, self.restart_kernel_button,
+            self.save_notebook_button, self._toolbar_separator(),
+            self.add_step_button, self.cut_cell_button, self.copy_cell_button, self.paste_cell_button,
             self._toolbar_separator(),
-            self.open_notebook_button, self.save_notebook_button, self.reload_notebook_button,
-            self.notebook_status_label,
+            self.run_button, self.cancel_button, self.restart_kernel_button, self.restart_run_all_button,
+            self._toolbar_separator(),
+            self.cell_type_combo,
         ):
             flow.addWidget(widget)
             widget.show()
-        toolbar_box.addWidget(flow_host)
+        toolbar_row.addWidget(flow_host, 1)
+        # Buttons from the earlier layout stay alive (state is still managed for
+        # them) but are reachable through the menus now.
+        for hidden in (self.add_markdown_button, self.run_all_button, self.open_notebook_button,
+                       self.reload_notebook_button):
+            hidden.hide()
+        self.kernel_status = QWidget()
+        kernel_layout = QHBoxLayout(self.kernel_status)
+        kernel_layout.setContentsMargins(0, 0, 0, 0)
+        kernel_layout.setSpacing(ui_px(6))
+        self.kernel_name_label = QLabel("Python 3 (DORA)")
+        self.kernel_name_label.setObjectName("notebookKernelName")
+        self.kernel_state_dot = QLabel("○")
+        self.kernel_state_dot.setObjectName("notebookKernelDot")
+        self.kernel_state_dot.setAccessibleName("Status kernel")
+        kernel_layout.addWidget(self.kernel_name_label)
+        kernel_layout.addWidget(self.kernel_state_dot)
+        toolbar_row.addWidget(self.kernel_status, 0, Qt.AlignVCenter)
+        toolbar_box.addLayout(toolbar_row)
+        status_row = QHBoxLayout()
+        status_row.setSpacing(ui_px(12))
         self.execution_note.setParent(self.notebook_toolbar_frame)
         self.execution_note.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        toolbar_box.addWidget(self.execution_note)
+        status_row.addWidget(self.execution_note, 1)
+        self.mode_label = QLabel("Mode perintah")
+        self.mode_label.setObjectName("notebookModeLabel")
+        status_row.addWidget(self.mode_label, 0, Qt.AlignVCenter)
+        self.notebook_status_label.setParent(self.notebook_toolbar_frame)
+        self.notebook_status_label.setWordWrap(False)
+        self.notebook_status_label.setObjectName("notebookSaveStatus")
+        status_row.addWidget(self.notebook_status_label, 0, Qt.AlignVCenter)
+        toolbar_box.addLayout(status_row)
         self.execution_note.show()
-        self.root_layout.addWidget(self.notebook_toolbar_frame)
+        self.notebook_status_label.show()
+        self.top_layout.addWidget(self.notebook_toolbar_frame)
 
         # ---- the single live editor that moves into the selected cell -------
         self.live_frame = QFrame()
         self.live_frame.setObjectName("notebookLiveEditor")
         live_layout = QVBoxLayout(self.live_frame)
         live_layout.setContentsMargins(0, 0, 0, 0)
-        live_layout.setSpacing(ui_px(8))
+        live_layout.setSpacing(ui_px(6))
 
         actions_host = QWidget()
-        actions_flow = FlowLayout(actions_host, spacing=ui_px(6))
-        self.cell_type_combo.setFixedSize(ui_px(112), ui_px(32))
-        actions_flow.addWidget(self.cell_type_combo)
-        for button, label in (
-            (self.copy_button, "Salin"),
-            (self.reset_button, "Pulihkan template"),
-            (self.move_cell_up_button, "Naik"),
-            (self.move_cell_down_button, "Turun"),
-            (self.duplicate_cell_button, "Duplikat"),
-            (self.delete_cell_button, "Hapus"),
+        actions_host.setObjectName("notebookCellToolbar")
+        actions_layout = QHBoxLayout(actions_host)
+        actions_layout.setContentsMargins(0, 0, 0, 0)
+        actions_layout.setSpacing(ui_px(2))
+        self.template_toggle_button = QPushButton("Template DORA")
+        self.template_toggle_button.setObjectName("notebookTemplateToggle")
+        self.template_toggle_button.setCheckable(True)
+        self.template_toggle_button.setIcon(notebook_icon("template", "#5f6368"))
+        self.template_toggle_button.setIconSize(QSize(ui_px(14), ui_px(14)))
+        self.template_toggle_button.setFixedHeight(ui_px(24))
+        self.template_toggle_button.setToolTip("Tampilkan pilihan template analisis DORA untuk sel ini.")
+        self.template_toggle_button.toggled.connect(self._set_templates_visible)
+        actions_layout.addWidget(self.template_toggle_button)
+        actions_layout.addStretch(1)
+        self.insert_above_button = QPushButton()
+        self.insert_above_button.clicked.connect(lambda: self._insert_cell("code", max(0, self._selected_step)))
+        self.insert_below_button = QPushButton()
+        self.insert_below_button.clicked.connect(lambda: self._insert_cell("code", self._selected_step + 1))
+        for button, icon, tooltip in (
+            (self.duplicate_cell_button, "duplicate", "Duplikat sel"),
+            (self.move_cell_up_button, "up", "Pindahkan sel ke atas"),
+            (self.move_cell_down_button, "down", "Pindahkan sel ke bawah"),
+            (self.insert_above_button, "insert_above", "Sisipkan sel di atas (A)"),
+            (self.insert_below_button, "insert_below", "Sisipkan sel di bawah (B)"),
+            (self.delete_cell_button, "delete", "Hapus sel (D, D)"),
         ):
-            button.setText(label)
-            self._style_toolbar_button(button, "notebookCellAction")
-            button.setFixedHeight(ui_px(30))
-            actions_flow.addWidget(button)
+            self._icon_button(button, icon, tooltip, "notebookCellAction")
+            button.setFixedSize(ui_px(26), ui_px(24))
+            actions_layout.addWidget(button)
             button.show()
-        self.cell_type_combo.show()
+        self.copy_button.hide()
         live_layout.addWidget(actions_host)
 
         self.template_bar = QWidget()
-        self.template_bar_layout = QBoxLayout(QBoxLayout.LeftToRight, self.template_bar)
-        self.template_bar_layout.setContentsMargins(0, 0, 0, 0)
+        self.template_bar.setObjectName("notebookTemplateBar")
+        template_box = QVBoxLayout(self.template_bar)
+        template_box.setContentsMargins(0, 0, 0, 0)
+        template_box.setSpacing(ui_px(4))
+        self.template_bar_layout = QBoxLayout(QBoxLayout.LeftToRight)
         self.template_bar_layout.setSpacing(ui_px(12))
         for label, field, stretch in (
             (self.category_label, self.template_category_combo, 1),
@@ -1598,40 +2669,57 @@ plt.tight_layout()
             block.addWidget(label)
             block.addWidget(field)
             self.template_bar_layout.addLayout(block, stretch)
+        reset_block = QVBoxLayout()
+        reset_block.addStretch(1)
+        self.reset_button.setObjectName("notebookCellAction")
+        self.reset_button.setText("Pulihkan template")
+        self.reset_button.setFixedHeight(ui_px(30))
+        reset_block.addWidget(self.reset_button)
+        self.template_bar_layout.addLayout(reset_block, 0)
+        template_box.addLayout(self.template_bar_layout)
+        template_box.addWidget(self.step_description)
         live_layout.addWidget(self.template_bar)
-        live_layout.addWidget(self.step_description)
         live_layout.addWidget(self.code_editor)
         live_layout.addWidget(self.markdown_preview)
         for widget in (self.category_label, self.template_label, self.target_label,
                        self.template_category_combo, self.template_combo, self.target_combo,
-                       self.step_description, self.code_editor):
+                       self.step_description, self.code_editor, self.reset_button):
             widget.show()
+        self.template_bar.hide()
         self.live_frame.setParent(self)
         self.live_frame.hide()
 
-        # ---- cells ---------------------------------------------------------
+        # ---- document: cells and add-cell bar on a white page ------------------
+        self.notebook_document = QFrame()
+        self.notebook_document.setObjectName("notebookDocument")
+        document_layout = QVBoxLayout(self.notebook_document)
+        document_layout.setContentsMargins(ui_px(4), ui_px(10), ui_px(4), ui_px(12))
+        document_layout.setSpacing(ui_px(6))
         self.cells_host = QWidget()
         self.cells_host.setObjectName("notebookCells")
+        self.cells_host.setFocusPolicy(Qt.StrongFocus)
+        self.cells_host.setAccessibleName("Sel notebook, mode perintah")
+        self.cells_host.installEventFilter(self)
         self.cells_layout = QVBoxLayout(self.cells_host)
         self.cells_layout.setContentsMargins(0, 0, 0, 0)
-        self.cells_layout.setSpacing(ui_px(10))
-        self.root_layout.addWidget(self.cells_host)
+        self.cells_layout.setSpacing(ui_px(2))
+        document_layout.addWidget(self.cells_host)
 
-        # ---- add-cell bar --------------------------------------------------
         self.add_cell_bar = QWidget()
         add_bar_layout = QHBoxLayout(self.add_cell_bar)
-        add_bar_layout.setContentsMargins(0, 0, 0, 0)
+        add_bar_layout.setContentsMargins(ui_px(PROMPT_WIDTH) + ui_px(10), ui_px(4), 0, 0)
         add_bar_layout.setSpacing(ui_px(8))
-        self.append_code_button = QPushButton("+ Kode")
-        self.append_text_button = QPushButton("+ Teks")
+        self.append_code_button = QPushButton("+ Code")
+        self.append_text_button = QPushButton("+ Markdown")
         for button in (self.append_code_button, self.append_text_button):
             button.setObjectName("notebookAddCell")
-            button.setFixedHeight(ui_px(34))
+            button.setFixedHeight(ui_px(28))
             add_bar_layout.addWidget(button)
         add_bar_layout.addStretch(1)
         self.append_code_button.clicked.connect(lambda: self._insert_cell("code", len(self._steps)))
-        self.append_text_button.clicked.connect(lambda: self._insert_cell("markdown", len(self._steps)))
-        self.root_layout.addWidget(self.add_cell_bar)
+        self.append_text_button.clicked.connect(self._append_markdown_cell)
+        document_layout.addWidget(self.add_cell_bar)
+        self.root_layout.addWidget(self.notebook_document)
 
         # ---- library and log panel (collapsed) -------------------------------
         self.library_panel = QFrame()
@@ -1643,7 +2731,7 @@ plt.tight_layout()
         self.library_toggle.setObjectName("notebookLibraryToggle")
         self.library_toggle.setCheckable(True)
         self.library_toggle.setFixedHeight(ui_px(30))
-        self.library_toggle.setToolTip("Pasang library Python tambahan untuk proyek ini.")
+        self.library_toggle.setToolTip("Pasang library Python tambahan untuk proyek ini. Di dalam sel juga bisa: %pip install nama-paket")
         panel_layout.addWidget(self.library_toggle)
         self.library_body = QWidget()
         body_layout = QVBoxLayout(self.library_body)
@@ -1679,7 +2767,9 @@ plt.tight_layout()
     def _fit_code_editor_height(self, *_args):
         editor = self.code_editor
         lines = max(3, min(editor.blockCount(), 28))
-        height = lines * editor.fontMetrics().lineSpacing() + ui_px(30)
+        # Line height plus document margins and the frame (QSS border + padding).
+        chrome = int(editor.document().documentMargin() * 2) + editor.frameWidth() * 2
+        height = lines * editor.fontMetrics().lineSpacing() + chrome
         if editor.horizontalScrollBar().isVisible():
             height += editor.horizontalScrollBar().height()
         editor.setFixedHeight(height)
@@ -1693,7 +2783,10 @@ plt.tight_layout()
     def _create_cell(self, step: dict) -> NotebookCellWidget:
         cell = NotebookCellWidget(step, PythonCodeHighlighter)
         cell.selectRequested.connect(self._on_cell_select)
+        cell.commandRequested.connect(self._on_cell_command_select)
+        cell.editRequested.connect(self._on_cell_edit)
         cell.runRequested.connect(self._on_cell_run)
+        cell.outputToggleRequested.connect(self._toggle_step_output)
         cell.output.exportRequested.connect(self._show_graph_context_menu)
         cell.set_compact(self._cell_compact)
         return cell
@@ -1748,22 +2841,18 @@ plt.tight_layout()
                 cell.release_live(self.live_frame)
                 self.live_frame.setParent(self)
                 self.live_frame.hide()
+            cell_type = step.get("cell_type", "code")
+            editing = cell_type != "markdown" or self._markdown_editing
             cell.index = index
-            cell.set_selected(is_selected)
             cell.update_from_step(step)
-            if step.get("cell_type", "code") == "code":
-                cell.output.set_content(
-                    self._step_output_html(step), step.get("charts", []), bool(step.get("has_error"))
-                )
-            else:
-                cell.output.set_content("", [], False)
+            cell.set_selected(is_selected, editing)
+            cell.set_mode(self._mode if is_selected else "command")
+            self._render_cell_outputs(index)
             if is_selected:
-                cell_type = step.get("cell_type", "code")
-                self.template_bar.setVisible(cell_type == "code")
-                self.step_description.setVisible(cell_type == "code")
+                self.template_bar.setVisible(cell_type == "code" and self._templates_visible)
                 if self.live_frame.parentWidget() is not cell.live_slot:
                     cell.host_live(self.live_frame)
-                self.live_frame.show()
+                self.live_frame.setVisible(editing)
         self._update_cell_run_states()
 
     def _update_cell_run_states(self):
@@ -1779,26 +2868,41 @@ plt.tight_layout()
                 state = "queued"
             else:
                 state = "idle"
-            cell.run_button.set_state(state)
+            cell.set_run_state(state)
             cell.run_button.setEnabled(
                 is_code and (state == "running" or (self._dataframe is not None and not busy
                                                     and not self._execution_controls_locked))
             )
+        self._update_kernel_indicator()
 
     def _on_cell_select(self, step: dict):
+        """Click on a cell's code: select it and enter edit mode."""
         index = self._step_index(step)
         if index < 0 or self._execution_controls_locked:
             return
         if index != self._selected_step or self.step_list.currentRow() != index:
             self.step_list.setCurrentRow(index)
-        self.code_editor.setFocus()
+        self._enter_edit_mode()
+
+    def _on_cell_command_select(self, step: dict):
+        """Click on a cell frame or prompt: select it in command mode."""
+        index = self._step_index(step)
+        if index < 0 or self._execution_controls_locked:
+            return
+        if index != self._selected_step or self.step_list.currentRow() != index:
+            self.step_list.setCurrentRow(index)
+        self._enter_command_mode()
+
+    def _on_cell_edit(self, step: dict):
+        """Double click on rendered Markdown: edit it."""
+        self._on_cell_select(step)
 
     def _on_cell_run(self, step: dict):
         index = self._step_index(step)
         if index < 0:
             return
         if self._kernel_busy and index == self._running_step_index:
-            self._terminate_run()
+            self._interrupt_run()
             return
         if index != self._selected_step or self.step_list.currentRow() != index:
             self.step_list.setCurrentRow(index)
@@ -1936,7 +3040,15 @@ plt.tight_layout()
         self._notebook_dirty = True
         if hasattr(self, "notebook_status_label"):
             self.notebook_status_label.setText("Perubahan belum disimpan")
+        self._update_notebook_name()
         self._schedule_autosave()
+
+    def _update_notebook_name(self):
+        if not hasattr(self, "notebook_name_label"):
+            return
+        name = self._notebook_path.name if self._notebook_path is not None else "Untitled.ipynb"
+        self.notebook_name_label.setText(name + (" •" if self._notebook_dirty else ""))
+        self.notebook_name_label.setToolTip(str(self._notebook_path) if self._notebook_path else "Notebook belum disimpan ke file")
 
     def _autosave_file_path(self) -> Path:
         app_data = QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
@@ -2060,6 +3172,7 @@ plt.tight_layout()
             else:
                 self._select_step(-1)
             self.notebook_status_label.setText("Progres dipulihkan dari autosave lokal")
+            self._update_notebook_name()
             self.library_status.setText(
                 f"{len(self._steps)} sel dipulihkan dari sesi sebelumnya."
             )
@@ -2152,7 +3265,9 @@ plt.tight_layout()
         if len(self._steps) <= 1 or not 0 <= self._selected_step < len(self._steps):
             return
         index = self._selected_step
-        self._steps.pop(index)
+        self._save_current_code()
+        self._deleted_cells.append((index, self._steps.pop(index)))
+        del self._deleted_cells[:-20]
         self._populate_step_list()
         self.step_list.setCurrentRow(min(index, len(self._steps) - 1))
         self._mark_notebook_dirty()
@@ -2192,6 +3307,9 @@ plt.tight_layout()
             self._sync_cell_selection()
             self._schedule_autosave()
             return
+        if index != self._selected_step:
+            # Like Jupyter, a newly selected Markdown cell is shown rendered.
+            self._markdown_editing = False
         self._selected_step = index
         self.code_editor.setEnabled(not self._execution_controls_locked)
         self.cell_type_combo.setEnabled(not self._execution_controls_locked)
@@ -2250,7 +3368,8 @@ plt.tight_layout()
         self.template_combo.setEnabled(controls_enabled and is_code)
         self.reset_button.setEnabled(controls_enabled and is_code)
         self.target_combo.setEnabled(controls_enabled and is_code and self.target_combo.count() > 0)
-        self.markdown_preview.setVisible(cell_type == "markdown")
+        # Jupyter renders Markdown when leaving edit mode, without a live preview.
+        self.markdown_preview.setVisible(False)
         self.output_tabs.setVisible(is_code)
         self.code_editor.setEnabled(not self._execution_controls_locked)
         self.cell_type_combo.setEnabled(not self._execution_controls_locked)
@@ -2452,25 +3571,61 @@ plt.tight_layout()
         self.execution_note.update()
         self._update_cell_run_states()
 
+    def _selected_cell_type(self) -> str:
+        if 0 <= self._selected_step < len(self._steps):
+            return self._steps[self._selected_step].get("cell_type", "code")
+        return ""
+
     @Slot()
     def _execute_code(self):
-        if self._selected_step < 0 or self._steps[self._selected_step].get("cell_type", "code") != "code":
+        cell_type = self._selected_cell_type()
+        if cell_type in {"markdown", "raw"}:
+            # Running a Markdown cell renders it (Ctrl+Enter in Jupyter).
+            self._enter_command_mode()
+            return
+        if self._selected_step < 0 or cell_type != "code":
             self.execution_note.setText("Pilih bagian analisis yang akan dijalankan.")
             return
         self._queue_execution([self._selected_step])
 
     @Slot()
     def _execute_code_and_advance(self):
+        if self._selected_cell_type() in {"markdown", "raw"}:
+            self._save_current_code()
+            self._markdown_editing = False
+            self._focus_next_cell()
+            return
         self._advance_after_run = True
         self._execute_code()
         if not self._execution_queue and not self._kernel_busy:
             self._advance_after_run = False
 
+    @Slot()
+    def _execute_code_and_insert(self):
+        if self._selected_cell_type() in {"markdown", "raw"}:
+            self._save_current_code()
+            self._markdown_editing = False
+            self._insert_cell("code", self._selected_step + 1)
+            self._enter_edit_mode()
+            return
+        self._advance_after_run = True
+        self._insert_after_run = True
+        self._execute_code()
+        if not self._execution_queue and not self._kernel_busy:
+            self._advance_after_run = False
+            self._insert_after_run = False
+
     def _focus_next_cell(self):
-        if self._selected_step + 1 < len(self._steps):
-            self.step_list.setCurrentRow(self._selected_step + 1)
-        else:
-            self._insert_cell("code", len(self._steps))
+        """Shift+Enter: select the next cell in command mode, or add one."""
+        insert = self._insert_after_run
+        self._insert_after_run = False
+        if insert or self._selected_step + 1 >= len(self._steps):
+            self._insert_cell("code", self._selected_step + 1)
+            self._enter_edit_mode()
+            return
+        self.step_list.setCurrentRow(self._selected_step + 1)
+        self._enter_command_mode()
+        self._scroll_to_selected()
 
     @Slot()
     def _run_all(self):
@@ -2559,8 +3714,12 @@ plt.tight_layout()
                 step["output"] = "Pilih kolom target yang tersedia pada dataset sebelum menjalankan bagian ini."
                 step["charts"] = []
                 step["has_error"] = True
+                step["notebook_outputs"] = None
                 self._queue_had_error = True
                 self._execution_completed += 1
+                # Stop the queue at this error, as Jupyter does.
+                self._execution_queue.clear()
+                self._render_cell_outputs(index)
                 if index == self._selected_step:
                     self._render_step_output(step)
                 self._send_next_cell()
@@ -2574,7 +3733,14 @@ plt.tight_layout()
         self._kernel_request_id += 1
         self._running_step_index = index
         self._kernel_busy = True
-        self._run_timeout.start(120_000)
+        # Like Jupyter: clear the cell's outputs when it starts; new outputs
+        # stream in while it runs. There is no hard time limit; use Interrupt.
+        step["output"] = ""
+        step["charts"] = []
+        step["rich_outputs"] = []
+        step["has_error"] = False
+        step["notebook_outputs"] = []
+        self._render_cell_outputs(index)
         self.execution_note.setText(
             f"Menjalankan {step['title']} ({self._execution_completed + 1}/{self._execution_total})"
         )
@@ -2731,10 +3897,27 @@ plt.tight_layout()
             self._finish_execution(False)
 
     def _handle_kernel_message(self, message: dict):
-        if message.get("kind") == "ready":
+        kind = message.get("kind")
+        if kind == "ready":
             self._kernel_ready = True
             self._remove_dataset_snapshot()
+            self._update_kernel_indicator()
             self._send_next_cell()
+            return
+        if kind == "complete_reply":
+            if message.get("id") == f"c{self._completion_request_id}" and self.code_editor.hasFocus():
+                self.code_editor.show_completions(
+                    [str(item) for item in message.get("matches", [])], str(message.get("token", ""))
+                )
+            return
+        if kind == "inspect_reply":
+            text = str(message.get("text") or "")
+            if message.get("id") == f"i{self._completion_request_id}" and text and self.code_editor.hasFocus():
+                QToolTip.showText(
+                    self.code_editor.mapToGlobal(self.code_editor.cursorRect().bottomLeft()),
+                    f"<pre style='font-family:Consolas,monospace;font-size:12px'>{html.escape(text)}</pre>",
+                    self.code_editor,
+                )
             return
         if message.get("id") != self._kernel_request_id or not self._kernel_busy:
             return
@@ -2742,8 +3925,16 @@ plt.tight_layout()
         if not 0 <= index < len(self._steps):
             return
         step = self._steps[index]
+        if kind in {"stream", "display"}:
+            self._append_live_output(index, message)
+            return
+        self._interrupt_pending = False
+        self._interrupt_fallback_timer.stop()
         output = str(message.get("output", ""))
         has_error = bool(message.get("error"))
+        outputs = message.get("outputs")
+        outputs = copy.deepcopy(outputs) if isinstance(outputs, list) else None
+        original_output = output
         retry_context = self._auto_install_context
         is_auto_retry = bool(retry_context and retry_context.get("index") == index)
         missing = self._missing_module_package(output) if has_error else None
@@ -2782,12 +3973,27 @@ plt.tight_layout()
                 )
             self._auto_install_context = None
 
+        if outputs is not None and output != original_output:
+            # Keep DORA's hints visible in the ordered (Jupyter) outputs too.
+            position = output.find(original_output) if original_output else -1
+            prefix = output[:position] if position > 0 else ""
+            suffix = output[position + len(original_output):] if position >= 0 else output
+            if prefix:
+                outputs.insert(0, {"output_type": "stream", "name": "stderr", "text": prefix})
+            if suffix.strip():
+                outputs.append({"output_type": "stream", "name": "stderr", "text": suffix.lstrip("\n") + "\n"})
         step["output"] = output
         step["charts"] = message.get("charts", [])
         step["rich_outputs"] = message.get("rich_outputs", [])
-        step["notebook_outputs"] = None
+        step["notebook_outputs"] = outputs
         step["has_error"] = has_error
-        step["execution_count"] = (step.get("execution_count") or 0) + 1
+        execution_count = message.get("execution_count")
+        step["execution_count"] = (
+            execution_count if isinstance(execution_count, int) else (step.get("execution_count") or 0) + 1
+        )
+        if has_error:
+            # Jupyter stops a queued run (Run All) at the first error.
+            self._execution_queue.clear()
         self._mark_notebook_dirty()
         self._populate_step_list()
         self._queue_had_error = self._queue_had_error or step["has_error"]
@@ -2832,12 +4038,10 @@ plt.tight_layout()
                 index = self._execution_queue[0]
             if 0 <= index < len(self._steps):
                 step = self._steps[index]
-                step["output"] = (
-                    step.get("output", "")
-                    + f"\nSesi Python berhenti sebelum semua kode selesai (kode {exit_code}).\n"
-                ).strip()
-                step["charts"] = []
-                step["has_error"] = True
+                self._append_step_notice(
+                    step, f"Sesi Python berhenti sebelum semua kode selesai (kode {exit_code})."
+                )
+                self._render_cell_outputs(index)
                 if index == self._selected_step:
                     self._render_step_output(step)
             self._execution_queue.clear()
@@ -2852,9 +4056,8 @@ plt.tight_layout()
         index = self._running_step_index
         if 0 <= index < len(self._steps):
             step = self._steps[index]
-            step["output"] = (step.get("output", "") + "\nEksekusi melewati batas 120 detik; sesi Python dihentikan.\n").strip()
-            step["charts"] = []
-            step["has_error"] = True
+            self._append_step_notice(step, "Eksekusi melewati batas waktu; sesi Python dihentikan.")
+            self._render_cell_outputs(index)
             if index == self._selected_step:
                 self._render_step_output(step)
         self._execution_queue.clear()
@@ -2869,11 +4072,12 @@ plt.tight_layout()
         index = self._running_step_index
         if 0 <= index < len(self._steps):
             step = self._steps[index]
-            step["output"] = (step.get("output", "") + "\nProses dihentikan pengguna; sesi Python direset.\n").strip()
-            step["charts"] = []
-            step["has_error"] = True
+            self._append_step_notice(step, "Proses dihentikan pengguna; sesi Python dimatikan dan variabel dihapus.")
+            self._render_cell_outputs(index)
             if index == self._selected_step:
                 self._render_step_output(step)
+        self._interrupt_pending = False
+        self._interrupt_fallback_timer.stop()
         self._execution_queue.clear()
         self._run_timeout.stop()
         self._stop_kernel()
@@ -2900,7 +4104,8 @@ plt.tight_layout()
             self.execution_note.setText("Hentikan proses yang berjalan sebelum mereset sesi Python.")
             return
         self._stop_kernel()
-        self.execution_note.setText("Sesi Python direset. Variabel dibersihkan saat Run berikutnya.")
+        self._update_kernel_indicator()
+        self.execution_note.setText("Kernel dimulai ulang. Variabel dibersihkan; nomor eksekusi mulai dari 1.")
 
     def _finish_execution(self, success: bool):
         self._run_timeout.stop()
@@ -3330,7 +4535,61 @@ plt.tight_layout()
         self.library_status.setText(f"Notebook disimpan: {path.name}")
         self._autosave_timer.stop()
         self._save_autosave_state()
-        self.notebook_status_label.setText(f"Tersimpan: {path.name}")
+        self.notebook_status_label.setText(f"Tersimpan: {path.name} · {time.strftime('%H:%M')}")
+        self._update_notebook_name()
+
+    @Slot()
+    def _save_in_place(self):
+        """Ctrl+S: save to the open .ipynb file, or ask for a name the first time."""
+        if self._notebook_path is None:
+            self._save_notebook()
+            return
+        self._save_current_code()
+        path = self._notebook_path
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(self._notebook_document(), ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as error:
+            self.library_status.setText(f"Notebook gagal disimpan: {error}")
+            self.notebook_status_label.setText("Gagal menyimpan")
+            return
+        self._notebook_dirty = False
+        self._autosave_timer.stop()
+        self._save_autosave_state()
+        self.notebook_status_label.setText(f"Tersimpan: {path.name} · {time.strftime('%H:%M')}")
+        self._update_notebook_name()
+
+    @Slot()
+    def _export_python_script(self):
+        """Download the notebook as a Python script in the ``# %%`` cell format."""
+        default_name = (self._notebook_path.stem if self._notebook_path else "analisis") + ".py"
+        default_dir = self._notebook_path.parent if self._notebook_path else (self._project_workspace or Path.home())
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Unduh sebagai Python", str(Path(default_dir) / default_name), "Python (*.py)"
+        )
+        if not filename:
+            return
+        self._save_current_code()
+        parts = ["# Diekspor dari DORA Editor Analysis. Variabel `df` berisi dataset aktif.\n"]
+        for step in self._steps:
+            source = str(step.get("code", ""))
+            cell_type = step.get("cell_type", "code")
+            if cell_type == "markdown":
+                commented = "\n".join(f"# {line}" if line else "#" for line in source.splitlines())
+                parts.append(f"# %% [markdown]\n{commented}\n")
+            elif cell_type == "raw":
+                parts.append("# %% [raw]\n" + "\n".join(f"# {line}" for line in source.splitlines()) + "\n")
+            else:
+                parts.append(f"# %%\n{source.rstrip()}\n")
+        path = Path(filename)
+        if path.suffix.lower() != ".py":
+            path = path.with_suffix(".py")
+        try:
+            path.write_text("\n".join(parts), encoding="utf-8")
+        except OSError as error:
+            self.library_status.setText(f"Skrip gagal disimpan: {error}")
+            return
+        self.notebook_status_label.setText(f"Diekspor: {path.name}")
 
     @Slot()
     def _reload_notebook(self):
@@ -3368,6 +4627,7 @@ plt.tight_layout()
         self.library_status.setText(
             f"Notebook bawaan DORA dipulihkan: {len(self._steps)} sel template."
         )
+        self._update_notebook_name()
         self._autosave_timer.stop()
         self._save_autosave_state()
 
@@ -3511,6 +4771,7 @@ plt.tight_layout()
         self.library_status.setText(
             f"{len(steps)} sel dimuat ke notebook DORA dari {Path(filename).name}."
         )
+        self._update_notebook_name()
         self._schedule_autosave()
 
     @Slot()
@@ -3773,27 +5034,22 @@ plt.tight_layout()
 
     def _apply_responsive_layout(self, width: int):
         logical = logical_width(width)
-        compact = logical < 1080
         narrow = logical < NotebookCellWidget.COMPACT_WIDTH + 120
         self.root_layout.setContentsMargins(
-            16 if logical < 760 else 12,
-            28,
-            16 if logical < 760 else 10,
-            12,
+            16 if logical < 760 else 12, 12, 16 if logical < 760 else 10, 12
         )
-        self.root_layout.setSpacing(20)
-        self.title_block.setContentsMargins(0 if compact else 36, 0, 0, 0)
-        if compact:
-            self.editor_header_container.setMinimumHeight(0)
-            self.editor_header_container.setMaximumHeight(16777215)
-            self.info_banner.setMinimumHeight(0)
-            self.info_banner.setMaximumHeight(16777215)
-            self.info_banner_container.setMinimumHeight(0)
-            self.info_banner_container.setMaximumHeight(16777215)
-        else:
-            self.editor_header_container.setFixedHeight(ui_px(66))
-            self.info_banner.setFixedHeight(ui_px(56))
-            self.info_banner_container.setFixedHeight(ui_px(56))
+        self.root_layout.setSpacing(12)
+        self.top_layout.setContentsMargins(
+            16 if logical < 760 else 12, 12, 16 if logical < 760 else 10, 0
+        )
+        # The title lines up with the menu bar and toolbar below it.
+        self.title_block.setContentsMargins(ui_px(4), 0, 0, 0)
+        # Header and safety notice size to their wrapped text.
+        for widget in (self.editor_header_container, self.info_banner, self.info_banner_container):
+            widget.setMinimumHeight(0)
+            widget.setMaximumHeight(16777215)
+        self.mode_label.setVisible(logical >= 760)
+        self.kernel_name_label.setVisible(logical >= 640)
         self.execution_note.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self._cell_compact = narrow
         for cell in getattr(self, "_cells", []):

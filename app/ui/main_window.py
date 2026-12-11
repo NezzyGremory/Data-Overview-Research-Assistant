@@ -22,7 +22,7 @@ import httpx
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from scipy import stats as scipy_stats
-from shiboken6 import isValid as is_qt_object_valid
+from shiboken6 import getCppPointer, isValid as is_qt_object_valid
 
 from PySide6.QtCore import Qt, QUrl, QObject, QThread, QTimer, Signal, Slot, QMarginsF, QSize, QPoint, QRect, QRectF, QEvent, QEventLoop
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation
@@ -15207,6 +15207,32 @@ class MainWindow(QMainWindow):
                 if callable(responsive_layout):
                     responsive_layout(widget.width())
 
+    def _scale_cache_key(self, obj) -> int:
+        """Key scale baselines by the Qt object, not its Python wrapper.
+
+        ``id()`` of a wrapper is reused once the wrapper is collected, so a
+        newly created widget could inherit another widget's fixed size, font
+        or stylesheet. Entries are dropped when the Qt object is destroyed.
+        """
+        key = getCppPointer(obj)[0]
+        tracked = self.__dict__.setdefault("_scale_tracked_keys", set())
+        if key not in tracked:
+            tracked.add(key)
+            obj.destroyed.connect(lambda *_args, stale=key: self._forget_scale_baselines(stale))
+        return key
+
+    def _forget_scale_baselines(self, key: int):
+        try:
+            self._scale_tracked_keys.discard(key)
+            for cache in (
+                self._widget_scale_baselines, self._layout_scale_baselines,
+                self._icon_scale_baselines, self._font_scale_baselines,
+                self._style_scale_baselines, self._scale_widget_flags,
+            ):
+                cache.pop(key, None)
+        except (AttributeError, RuntimeError):
+            pass
+
     def _apply_widget_scale(self, scale: float, roots=None):
         """Scale fixed widget hints, layout gaps, and explicit icon/font sizes."""
         max_hint = 16_777_215
@@ -15227,7 +15253,7 @@ class MainWindow(QMainWindow):
             widgets = list({id(widget): widget for widget in widgets}.values())
             layouts = list({id(layout): layout for layout in layouts}.values())
         for widget in widgets:
-            key = id(widget)
+            key = self._scale_cache_key(widget)
             if key not in self._widget_scale_baselines:
                 self._widget_scale_baselines[key] = (
                     widget.minimumWidth(), widget.maximumWidth(),
@@ -15341,7 +15367,7 @@ class MainWindow(QMainWindow):
                             widget.resize(target_size)
 
         for layout in layouts:
-            key = id(layout)
+            key = self._scale_cache_key(layout)
             if key not in self._layout_scale_baselines:
                 margins = layout.contentsMargins()
                 self._layout_scale_baselines[key] = (
@@ -15526,9 +15552,10 @@ class MainWindow(QMainWindow):
             min(max_height, max(min_height, min(950, max_height))),
         )
         self.setMinimumSize(min_width, min_height)
-        if id(self) in getattr(self, "_widget_scale_baselines", {}):
-            baseline = self._widget_scale_baselines[id(self)]
-            self._widget_scale_baselines[id(self)] = (
+        self_key = self._scale_cache_key(self)
+        if self_key in getattr(self, "_widget_scale_baselines", {}):
+            baseline = self._widget_scale_baselines[self_key]
+            self._widget_scale_baselines[self_key] = (
                 min_width, baseline[1], min_height, baseline[3]
             )
         if set_initial:

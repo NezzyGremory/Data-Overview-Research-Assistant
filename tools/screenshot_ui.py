@@ -159,6 +159,9 @@ def main() -> int:
         window.open_upload_page()
     elif args.page == "editor-analysis":
         window.current_dataset = _preview_dataframe()
+        if window.editor_analysis_page is None:
+            # The page is built lazily; build it now so it can be captured.
+            window._create_editor_analysis_page()
         window.editor_analysis_page.set_dataset(
             window.current_dataset, "Titanic-dataset.csv"
         )
@@ -587,6 +590,9 @@ def main() -> int:
                 if name.startswith("uploadDialog") or name in {"primaryButton", "uploadDatasetDialog"}:
                     point = widget.mapTo(dialog, widget.rect().topLeft())
                     print(f"{name}: ({point.x()}, {point.y()}, {widget.width()}, {widget.height()})")
+        # Let layouts catch up with late font changes from UI scale before grabbing.
+        for _ in range(5):
+            app.processEvents()
         image = window.grab().toImage()
         if dialog is not None:
             painter = QPainter(image)

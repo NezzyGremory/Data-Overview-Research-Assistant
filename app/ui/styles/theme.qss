@@ -564,7 +564,7 @@ QPushButton#editorAnalysisStepActions::menu-indicator { image: none; width: 0; }
 #editorAnalysisFileTab { background: #172338; border-top: 2px solid #48a5ff; color: #e8f1ff; font-family: "Intel One Mono", Consolas; font-size: 11px; font-weight: 700; padding: 4px 12px; }
 #editorAnalysisChromeHint { color: #8493a8; font-size: 11px; }
 QWidget#editorAnalysisLineNumberArea { background: #f1f3f4; }
-QPlainTextEdit#editorAnalysisCodeEditor { background: #f7f8fa; border: 1px solid #dadce0; border-radius: 4px; color: #202124; font-family: "Intel One Mono", Consolas; font-size: 14px; padding: 12px 12px 12px 0; selection-background-color: #cfe3f7; selection-color: #202124; }
+QPlainTextEdit#editorAnalysisCodeEditor { background: #f5f5f5; border: 1px solid #e0e0e0; border-radius: 2px; color: #202124; font-family: "Intel One Mono", Consolas; font-size: 14px; padding: 12px 12px 12px 0; selection-background-color: #cfe3f7; selection-color: #202124; }
 #editorAnalysisCodeStatusbar { border-bottom-left-radius: var(--small-radius); border-bottom-right-radius: var(--small-radius); min-height: 24px; }
 #editorAnalysisStatusText { color: #9aa9bc; font-family: "Intel One Mono", Consolas; font-size: 11px; }
 #editorAnalysisStatusLanguage { color: #c3e88d; font-family: "Intel One Mono", Consolas; font-size: 11px; font-weight: 600; }
@@ -605,38 +605,88 @@ QTabWidget#nodeTabs QTabBar::tab:hover:!selected { background: #E9EDF1; }
 QTabWidget#nodeTabs QTabBar::tab:selected { background: #FFFFFF; border-top: 2px solid var(--blue); color: #0A4C84; }
 QTabWidget#nodeTabs QTabBar { qproperty-drawBase: 0; }
 
-/* -- Notebook view (Colab / Jupyter style cells) ----------------------- */
-#notebookToolbar { background: #ffffff; border: 1px solid #dadce0; border-radius: var(--small-radius); }
-QPushButton#notebookToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; color: #202124; font-family: "Inter"; font-size: 13px; font-weight: 600; padding: 0 12px; }
-QPushButton#notebookToolButton:hover { background: #f1f3f4; }
-QPushButton#notebookToolButton:pressed { background: #e3e7ed; }
-QPushButton#notebookToolButton:disabled { color: #8a9099; }
-QPushButton#notebookToolButton:focus { border: 2px solid var(--blue); }
-#notebookToolbarSeparator { background: #dadce0; border: none; }
-QPushButton#notebookCellAction { background: #ffffff; border: 1px solid #dadce0; border-radius: 6px; color: #202124; font-family: "Inter"; font-size: 12px; font-weight: 600; padding: 0 10px; }
-QPushButton#notebookCellAction:hover { background: #f1f3f4; }
-QPushButton#notebookCellAction:disabled { color: #8a9099; background: #f7f8fa; }
-QPushButton#notebookCellAction:focus { border: 2px solid var(--blue); }
-QFrame#notebookCell { background: #ffffff; border: 1px solid #e3e7ed; border-radius: var(--small-radius); }
-QFrame#notebookCell[selected="true"] { border: 1px solid var(--blue); border-left: 4px solid var(--blue); }
-QFrame#notebookCell[error="true"] { border: 1px solid #e6a19b; }
-QFrame#notebookCell[error="true"][selected="true"] { border: 1px solid var(--blue); border-left: 4px solid var(--blue); }
-QLabel#notebookCellTitle { color: #5f6368; font-family: "Inter"; font-size: 12px; font-weight: 600; }
-QLabel#notebookCellCounter { color: #5f6368; font-family: "Intel One Mono", Consolas; font-size: 12px; }
-QPlainTextEdit#notebookCellStaticCode { background: #f7f8fa; border: 1px solid #dadce0; border-radius: 4px; color: #202124; font-family: "Intel One Mono", Consolas; font-size: 14px; padding: 8px 12px; }
-QTextBrowser#notebookCellMarkdown { background: transparent; border: none; color: #202124; font-family: "Inter"; font-size: 14px; }
-QTextBrowser#notebookCellOutputText { background: transparent; border: none; border-top: 1px solid #eceff3; border-radius: 0; color: #202124; font-family: "Inter"; font-size: 13px; padding: 8px 0 0 0; }
-QTextBrowser#notebookCellOutputText[error="true"] { background: #fdecea; border: none; border-radius: 4px; color: #b3261e; padding: 8px 12px; }
+/* -- Notebook view (Jupyter style) ------------------------------------- */
+#notebookTopArea { background: #ffffff; border-bottom: 1px solid #e0e0e0; }
+QLabel#notebookNameLabel { color: #212121; font-family: "Inter"; font-size: 18px; font-weight: 500; }
+QLabel#notebookSaveStatus { color: #757575; font-family: "Inter"; font-size: 12px; }
+#notebookMenubar { background: transparent; border: none; }
+QPushButton#notebookMenuButton { background: transparent; border: 1px solid transparent; border-radius: 3px; color: #212121; font-family: "Inter"; font-size: 13px; padding: 2px 10px; }
+QPushButton#notebookMenuButton:hover, QPushButton#notebookMenuButton:open { background: #e8e8e8; }
+QPushButton#notebookMenuButton::menu-indicator { width: 0; image: none; }
+QPushButton#notebookMenuButton:focus { border: 1px solid var(--blue); }
+QMenu#notebookMenu { background: #ffffff; border: 1px solid #bdbdbd; color: #212121; font-family: "Inter"; font-size: 13px; padding: 4px 0; }
+QMenu#notebookMenu::item { padding: 5px 28px 5px 20px; }
+QMenu#notebookMenu::item:selected { background: #1976d2; color: #ffffff; }
+QMenu#notebookMenu::item:disabled { color: #9e9e9e; }
+QMenu#notebookMenu::separator { background: #e0e0e0; height: 1px; margin: 4px 0; }
+#notebookToolbar { background: #ffffff; border: none; border-top: 1px solid #e0e0e0; border-bottom: 1px solid #e0e0e0; border-radius: 0; }
+QPushButton#notebookIconButton { background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 0; }
+QPushButton#notebookIconButton:hover { background: #eeeeee; border-color: #e0e0e0; }
+QPushButton#notebookIconButton:pressed { background: #e0e0e0; }
+QPushButton#notebookIconButton:disabled { background: transparent; }
+QPushButton#notebookIconButton:focus { border: 1px solid var(--blue); }
+QPushButton#notebookToolButton { background: transparent; border: 1px solid transparent; border-radius: 3px; color: #212121; font-family: "Inter"; font-size: 13px; font-weight: 500; padding: 0 10px; }
+QPushButton#notebookToolButton:hover { background: #eeeeee; }
+QPushButton#notebookToolButton:pressed { background: #e0e0e0; }
+QPushButton#notebookToolButton:disabled { color: #9e9e9e; }
+QPushButton#notebookToolButton:focus { border: 1px solid var(--blue); }
+#notebookToolbarSeparator { background: #e0e0e0; border: none; }
+QComboBox#notebookCellTypeCombo { background: #ffffff; border: 1px solid #bdbdbd; border-radius: 2px; color: #212121; font-family: "Inter"; font-size: 13px; min-height: 0px; padding: 0 8px; }
+QComboBox#notebookCellTypeCombo::drop-down { border: none; width: 20px; }
+QComboBox#notebookCellTypeCombo:hover { border-color: #9e9e9e; }
+QComboBox#notebookCellTypeCombo:focus { border: 1px solid var(--blue); }
+QComboBox#notebookCellTypeCombo:disabled { color: #9e9e9e; background: #fafafa; }
+QLabel#notebookKernelName { color: #424242; font-family: "Inter"; font-size: 13px; }
+QLabel#notebookKernelDot { background: transparent; border: none; color: #616161; font-size: 16px; }
+QLabel#notebookKernelDot[state="busy"] { color: #424242; }
+QLabel#notebookKernelDot[state="starting"] { color: #f57c00; }
+QLabel#notebookKernelDot[state="off"] { color: #9e9e9e; }
+QLabel#notebookModeLabel { color: #757575; font-family: "Inter"; font-size: 12px; }
+QLabel#notebookModeLabel[mode="edit"] { color: #2e7d32; font-weight: 600; }
+QLabel#notebookModeLabel[mode="command"] { color: #1565c0; }
+#notebookCellToolbar { background: transparent; border: none; }
+QPushButton#notebookTemplateToggle { background: transparent; border: 1px solid transparent; border-radius: 3px; color: #616161; font-family: "Inter"; font-size: 12px; padding: 0 8px; }
+QPushButton#notebookTemplateToggle:hover { background: #eeeeee; }
+QPushButton#notebookTemplateToggle:checked { background: #e3f2fd; color: #1565c0; }
+QPushButton#notebookTemplateToggle:focus { border: 1px solid var(--blue); }
+#notebookTemplateBar { background: #fafafa; border: 1px solid #e0e0e0; border-radius: 2px; }
+QPushButton#notebookCellAction { background: transparent; border: 1px solid transparent; border-radius: 3px; color: #616161; padding: 0; }
+QPushButton#notebookCellAction:hover { background: #eeeeee; border-color: #e0e0e0; }
+QPushButton#notebookCellAction:disabled { background: transparent; }
+QPushButton#notebookCellAction:focus { border: 1px solid var(--blue); }
+#notebookDocument { background: #ffffff; border: none; }
+#notebookCells { background: #ffffff; border: none; }
+#notebookCells:focus { border: none; }
+QFrame#notebookCell { background: transparent; border: none; border-left: 4px solid transparent; border-radius: 0; }
+QFrame#notebookCell[selected="true"][mode="command"] { background: #eef6fd; border-left: 4px solid #1976d2; }
+QFrame#notebookCell[selected="true"][mode="edit"] { background: #ffffff; border-left: 4px solid #43a047; }
+QLabel#notebookCellTitle { color: #757575; font-family: "Inter"; font-size: 12px; font-weight: 600; }
+QLabel#notebookCellCounter { color: #307fc1; font-family: "Intel One Mono", Consolas; font-size: 13px; }
+#notebookOutputPrompt { color: #bf5b3d; font-family: "Intel One Mono", Consolas; font-size: 13px; }
+QPlainTextEdit#notebookCellStaticCode { background: #f5f5f5; border: 1px solid #e0e0e0; border-radius: 2px; color: #212121; font-family: "Intel One Mono", Consolas; font-size: 14px; padding: 6px 10px; }
+QFrame#notebookCell[selected="true"] QPlainTextEdit#notebookCellStaticCode { border-color: #bdbdbd; }
+QTextBrowser#notebookCellMarkdown { background: transparent; border: none; color: #212121; font-family: "Inter"; font-size: 14px; padding: 0 4px; }
+#notebookCellOutputText { background: transparent; border: none; border-radius: 0; color: #212121; font-family: "Intel One Mono", Consolas; font-size: 13px; padding: 2px 4px; }
+#notebookCellOutputText[variant="html"], #notebookCellOutputText[variant="result"] { font-family: "Inter"; }
+/* Output rows appear after MainWindow caches the page's scaled rules by object name;
+   class + property selectors survive that filter, so sizes live here. */
+QTextBrowser[notebookOutput="true"] { border: 0px solid transparent; border-radius: 0px; padding: 2px 4px; font-size: 13px; }
+QLabel[notebookOutput="true"] { font-size: 13px; padding: 0px; }
+#notebookCellOutputText[variant="stderr"] { background: #fdd; }
+#notebookCellOutputText[variant="error"] { background: #fdd; color: #212121; }
+QPushButton#notebookCollapsedOutput { background: #f5f5f5; border: 1px solid #e0e0e0; border-radius: 2px; color: #757575; font-family: "Inter"; font-size: 12px; text-align: left; padding: 0 10px; }
+QPushButton#notebookCollapsedOutput:hover { background: #eeeeee; }
 QLabel#notebookCellGraph { background: transparent; border: none; }
 QFrame#notebookLiveEditor { background: transparent; border: none; }
-QFrame#notebookLibraryPanel { background: #ffffff; border: 1px solid #dadce0; border-radius: var(--small-radius); }
-QPushButton#notebookLibraryToggle { background: transparent; border: none; color: #202124; font-family: "Inter"; font-size: 13px; font-weight: 600; text-align: left; padding: 0 4px; }
-QPushButton#notebookLibraryToggle:hover { background: #f1f3f4; border-radius: 6px; }
+QListView#notebookCompletionPopup { background: #ffffff; border: 1px solid #bdbdbd; color: #212121; font-family: "Intel One Mono", Consolas; font-size: 13px; selection-background-color: #1976d2; selection-color: #ffffff; }
+QFrame#notebookLibraryPanel { background: #ffffff; border: 1px solid #e0e0e0; border-radius: 2px; }
+QPushButton#notebookLibraryToggle { background: transparent; border: none; color: #212121; font-family: "Inter"; font-size: 13px; font-weight: 600; text-align: left; padding: 0 4px; }
+QPushButton#notebookLibraryToggle:hover { background: #eeeeee; border-radius: 3px; }
 QPushButton#notebookLibraryToggle:checked { color: var(--blue); }
-QPushButton#notebookLibraryToggle:focus { border: 2px solid var(--blue); border-radius: 6px; }
-QPushButton#notebookAddCell { background: #ffffff; border: 1px dashed #b4b9c0; border-radius: 6px; color: #202124; font-family: "Inter"; font-size: 13px; font-weight: 600; padding: 0 16px; }
-QPushButton#notebookAddCell:hover { background: #f1f3f4; border-style: solid; }
-QPushButton#notebookAddCell:focus { border: 2px solid var(--blue); }
+QPushButton#notebookLibraryToggle:focus { border: 1px solid var(--blue); border-radius: 3px; }
+QPushButton#notebookAddCell { background: #ffffff; border: 1px solid #e0e0e0; border-radius: 3px; color: #424242; font-family: "Inter"; font-size: 13px; font-weight: 500; padding: 0 14px; }
+QPushButton#notebookAddCell:hover { background: #f5f5f5; border-color: #bdbdbd; }
+QPushButton#notebookAddCell:focus { border: 1px solid var(--blue); }
 #editorAnalysisExecutionNote { background: var(--canvas); border-radius: var(--small-radius); color: var(--muted); font-size: 13px; padding: 8px 12px; }
 #editorAnalysisExecutionNote[running="true"] { color: #174F99; font-weight: 600; }
 #editorAnalysisOutputTabs { background: var(--surface); border: 1px solid var(--border); border-radius: var(--small-radius); }
