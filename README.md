@@ -4,7 +4,7 @@
 <img src="assets/title.svg" alt="DORA: Data Overview Research & Assistant" width="100%" />
 
 <a href="https://github.com/NezzyGremory/Dataset-Research">
-  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=22&duration=2800&pause=900&color=B7791F&center=true&vCenter=true&multiline=false&width=780&height=48&lines=%F0%9F%93%82+Explore+and+clean+tabular+data;%F0%9F%A7%A0+Build+and+evaluate+ML+workflows;%F0%9F%91%81%EF%B8%8F+Analyze+image+and+video+datasets;%F0%9F%93%9A+Connect+data+to+academic+literature;%F0%9F%92%AC+Ask+DORA%2C+a+local+RAG+assistant" alt="Explore data · Build ML workflows · Analyze images · Discover literature · Ask DORA" />
+  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=22&duration=2800&pause=900&color=B7791F&center=true&vCenter=true&multiline=false&width=780&height=48&lines=%F0%9F%93%82+Explore+and+clean+tabular+data;%F0%9F%A7%A0+Build+and+evaluate+ML+workflows;%F0%9F%91%81%EF%B8%8F+Analyze+image+and+video+datasets;%F0%9F%93%9A+Connect+data+to+academic+literature;%F0%9F%92%AC+Ask+DORA%2C+a+local+RAG+assistant" alt="Explore data · Build ML workflows · Analyze images · Discover literature · Ask DORA." />
 </a>
 
 <br />
@@ -74,10 +74,10 @@ Analysis runs on your machine. Online providers, such as dataset catalogs and pa
 <td width="50%" valign="top">
 
 ### 👁️ Vision Intelligence
-- Scan image folders or ZIP files (JPG, PNG, BMP, WEBP, TIFF)
-- Analyze videos (MP4, AVI, MOV, MKV) from sampled frames
-- Recognize images with **MobileNetV2** running on the CPU
-- Read labels from class folders or a metadata CSV
+- Scan image folders or ZIP files (JPG, PNG, BMP, WEBP, TIFF).
+- Analyze videos (MP4, AVI, MOV, MKV) from sampled frames.
+- Recognize images with **MobileNetV2** running on the CPU.
+- Read labels from class folders or a metadata CSV.
 - Compare classifiers using cross-validated **macro-F1**
 
 </td>
@@ -85,10 +85,10 @@ Analysis runs on your machine. Online providers, such as dataset catalogs and pa
 
 ### 📚 Academic research
 - Search **OpenAlex, Crossref, Semantic Scholar, Europe PMC, and OpenAIRE**
-- Remove duplicate papers and rank the results
+- Remove duplicate papers and rank the results.
 - Review trends, the research landscape, and **research-gap candidates**
-- Check journal indexing and accreditation where the provider supports it
-- Generate a research report
+- Check journal indexing and accreditation where the provider supports it.
+- Generate a research report.
 
 </td>
 </tr>
