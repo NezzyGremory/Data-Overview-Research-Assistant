@@ -53,10 +53,10 @@ Analysis runs on your machine. Online providers, such as dataset catalogs and pa
 
 ### 📂 Dataset exploration
 - Load **CSV, TSV, Excel, JSON, and Parquet** files up to 100 MB
-- Search and download datasets from **Kaggle** and **Hugging Face**
-- Profile column types, statistics, missing values, duplicates, outliers, and correlations
-- Clean data and keep **dataset versions** in the local workspace
-- Check ML readiness: target candidates, class balance, and leakage signals
+- Search and download datasets from **Kaggle** and **Hugging Face**.
+- Profile column types, statistics, missing values, duplicates, outliers, and correlations.
+- Clean data and keep **dataset versions** in the local workspace.
+- Check ML readiness: target candidates, class balance, and leakage signals.
 
 </td>
 <td width="50%" valign="top">
@@ -65,7 +65,7 @@ Analysis runs on your machine. Online providers, such as dataset catalogs and pa
 - Detect candidate **task types** and **target columns**
 - Get method recommendations and model-evaluation metrics
 - Build, validate, and run visual pipelines in the **Node Editor**
-- Write and run Python cells in the notebook-style **Editor Analysis** page
+- Write and run Python cells in the notebook-style **Editor Analysis** page.
 - Open and save `.ipynb` notebooks
 
 </td>
